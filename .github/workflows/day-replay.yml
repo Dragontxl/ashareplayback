@@ -202,6 +202,52 @@ jobs:
             --title "$TITLE" \
             --notes-file out/release-notes.md
 
+      - name: Upload release assets to R2 and prune (3 days)
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+        run: |
+          set -euo pipefail
+          if [ -z "$R2_ACCOUNT_ID" ] || [ -z "$R2_ACCESS_KEY_ID" ] || [ -z "$R2_SECRET_ACCESS_KEY" ] || [ -z "$R2_BUCKET_NAME" ]; then
+            echo "::warning::R2 secrets 未配置，跳过上传到 R2"
+            exit 0
+          fi
+          META=$(ls out/props-*.meta.json | head -n 1)
+          DATE=$(node -p "require('./$META').date")
+          ENDPOINT="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          PREFIX="replay/$DATE/$REPLAY_MODE/$REPLAY_RESOLUTION"
+
+          aws configure set aws_access_key_id "$R2_ACCESS_KEY_ID"
+          aws configure set aws_secret_access_key "$R2_SECRET_ACCESS_KEY"
+          aws configure set default.region auto
+          aws configure set default.s3.addressing_style path
+
+          # 上传成片与预览
+          for f in out/*.mp4 out/preview-*.png; do
+            [ -f "$f" ] || continue
+            KEY="$PREFIX/$(basename "$f")"
+            aws s3 cp "$f" "s3://$R2_BUCKET_NAME/$KEY" \
+              --endpoint-url "$ENDPOINT" --no-progress
+            echo "R2 上传：$KEY"
+          done
+
+          # 只保留最近 3 天的产物，删除更早的对象
+          CUTOFF=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          aws s3api list-objects-v2 --bucket "$R2_BUCKET_NAME" --prefix "replay/" \
+            --query 'Contents[]' --output json --endpoint-url "$ENDPOINT" \
+            > /tmp/r2-list.json 2>/dev/null || true
+          jq -r --arg c "$CUTOFF" \
+            '.[] | select((.LastModified | fromdateiso8601) < ($c | fromdateiso8601)) | .Key' \
+            /tmp/r2-list.json 2>/dev/null \
+            | while read -r key; do
+                [ -n "$key" ] || continue
+                aws s3 rm "s3://$R2_BUCKET_NAME/$key" \
+                  --endpoint-url "$ENDPOINT" --no-progress \
+                  && echo "R2 清理：$key"
+              done || true
+
       - name: Upload artifact backup
         uses: actions/upload-artifact@v4
         with:
