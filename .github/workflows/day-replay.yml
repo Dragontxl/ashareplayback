@@ -335,15 +335,15 @@ jobs:
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           {
             if [ "${JOB_STATUS:-success}" = "success" ]; then
-              printf '%s\n' '✅ <font color="info">A股全天盯盘回放完成</font>' \
-                "> 标题：${REPLAY_TITLE}" \
-                "> 交易日：${DATE} · ${REPLAY_MODE} · ${REPLAY_DURATION}s@${REPLAY_FPS}fps · ${REPLAY_RESOLUTION}" \
-                "> [查看运行日志](${RUN_URL})"
+              printf '%s\n' '✅ <font color="info">A股全天盯盘回放完成</font>'
+              printf '%s\n' "> 标题：${REPLAY_TITLE}"
+              printf '%s\n' "> 交易日：${DATE} · ${REPLAY_MODE} · ${REPLAY_DURATION}s@${REPLAY_FPS}fps · ${REPLAY_RESOLUTION}"
+              printf '%s\n' "> [查看运行日志](${RUN_URL})"
             else
-              printf '%s\n' '❌ <font color="warning">A股全天盯盘回放失败</font>' \
-                "> 标题：${REPLAY_TITLE}" \
-                "> 交易日：${DATE} · ${REPLAY_MODE} · ${REPLAY_RESOLUTION}" \
-                "> [查看运行日志](${RUN_URL})"
+              printf '%s\n' '❌ <font color="warning">A股全天盯盘回放失败</font>'
+              printf '%s\n' "> 标题：${REPLAY_TITLE}"
+              printf '%s\n' "> 交易日：${DATE} · ${REPLAY_MODE} · ${REPLAY_RESOLUTION}"
+              printf '%s\n' "> [查看运行日志](${RUN_URL})"
             fi
           } > out/notify.md
           node scripts/wechat-notify.mjs out/notify.md

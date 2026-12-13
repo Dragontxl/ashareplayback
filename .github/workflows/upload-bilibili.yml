@@ -109,17 +109,18 @@ jobs:
           set -euo pipefail
           if [ -z "${WECOM_WEBHOOK_URL:-}" ]; then echo "未配置 WECOM_WEBHOOK_URL，跳过通知"; exit 0; fi
           RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          mkdir -p out
           {
             if [ "${JOB_STATUS:-success}" = "success" ]; then
-              printf '%s\n' '✅ <font color="info">B站上传成功</font>' \
-                "> 标题：${{ inputs.title }}" \
-                "> 视频：${{ inputs.video_key }}" \
-                "> [查看运行日志](${RUN_URL})"
+              printf '%s\n' '✅ <font color="info">B站上传成功</font>'
+              printf '%s\n' "> 标题：${{ inputs.title }}"
+              printf '%s\n' "> 视频：${{ inputs.video_key }}"
+              printf '%s\n' "> [查看运行日志](${RUN_URL})"
             else
-              printf '%s\n' '❌ <font color="warning">B站上传失败</font>' \
-                "> 标题：${{ inputs.title }}" \
-                "> 视频：${{ inputs.video_key }}" \
-                "> [查看运行日志](${RUN_URL})"
+              printf '%s\n' '❌ <font color="warning">B站上传失败</font>'
+              printf '%s\n' "> 标题：${{ inputs.title }}"
+              printf '%s\n' "> 视频：${{ inputs.video_key }}"
+              printf '%s\n' "> [查看运行日志](${RUN_URL})"
             fi
           } > out/notify.md
           node scripts/wechat-notify.mjs out/notify.md
