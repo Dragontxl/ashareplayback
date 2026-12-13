@@ -1,0 +1,29 @@
+{
+  "name": "ashareplayback",
+  "version": "1.0.0",
+  "private": true,
+  "description": "用 Remotion 复刻 A 股盯盘时间轴的全天回放，并渲染成视频",
+  "scripts": {
+    "fetch": "node scripts/fetch-data.mjs",
+    "props": "node scripts/build-props.mjs",
+    "dev": "remotion studio src/index.ts",
+    "render": "node scripts/build-props.mjs && remotion render src/index.ts DayReplay out/day-replay.mp4 --props=out/props.json",
+    "render:final": "node scripts/build-props.mjs --mode final --out out/props-final.json && remotion render src/index.ts DayReplay out/day-replay-final.mp4 --props=out/props-final.json",
+    "still": "node scripts/build-props.mjs && remotion still src/index.ts DayReplay out/preview.png --frame=3348 --props=out/props.json",
+    "typecheck": "tsc --noEmit",
+    "admin:dev": "npx --yes wrangler@4 dev --config admin/wrangler.jsonc",
+    "admin:deploy": "npx --yes wrangler@4 deploy --config admin/wrangler.jsonc"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.549",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.549"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
+    "typescript": "5.9.3"
+  }
+}

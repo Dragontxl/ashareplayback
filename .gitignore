@@ -1,0 +1,12 @@
+node_modules/
+out/
+data/day.json
+data/*.json
+!data/.gitkeep
+.DS_Store
+Thumbs.db
+*.log
+.remotion/
+.wrangler/
+.dev.vars
+admin/.dev.vars

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>盯盘时间轴 · 管理员后台</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23dc2626'/%3E%3Cpath d='M6 23l6-7 4 4 10-12' stroke='white' stroke-width='2.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-logo">
+            <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
+              <path d="M5 23.5L11 16.5L15.5 20.5L27 7.5" stroke="white" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M21.5 7.5H27V13" stroke="white" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <div class="brand-text">
+            <h1>盯盘时间轴</h1>
+            <p>管理员后台 · 全天回放渲染</p>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <a id="repoLink" class="repo-link" href="#" target="_blank" rel="noreferrer">仓库</a>
+          <span id="authState" class="auth-state">未登录</span>
+          <button id="logoutBtn" class="ghost small" hidden>退出</button>
+        </div>
+      </header>
+
+      <section id="loginView" class="login-card">
+        <div class="login-head">
+          <h2>管理员登录</h2>
+          <p>输入 Cloudflare Worker 上配置的 <code>ADMIN_TOKEN</code>。</p>
+        </div>
+        <form id="loginForm" class="login-form">
+          <input id="tokenInput" type="password" autocomplete="current-password" placeholder="ADMIN_TOKEN" required />
+          <button type="submit" class="primary">进入后台</button>
+        </form>
+        <p id="loginError" class="error" hidden></p>
+      </section>
+
+      <main id="appView" class="layout" hidden>
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>渲染新视频</h2>
+              <p>手动触发 GitHub Actions，抓取归档 → 渲染 → 发布成片。</p>
+            </div>
+            <span class="pill" id="repoPill">—</span>
+          </div>
+
+          <form id="renderForm" class="form">
+            <div class="field">
+              <label for="dateInput">交易日</label>
+              <div class="row">
+                <input id="dateInput" type="date" />
+                <button type="button" id="autoDateBtn" class="ghost">自动（最近归档）</button>
+              </div>
+              <small>留空会从今天向前探测最近 21 天，节假日自动回退。</small>
+            </div>
+
+            <div class="field">
+              <span class="label">事件模式</span>
+              <div class="mode-grid" id="modeGrid">
+                <label class="mode-card selected" data-mode="full">
+                  <input type="radio" name="mode" value="full" checked />
+                  <strong>完整切换</strong>
+                  <span>展开每次封板 / 炸板 / 跌停 / 翘板</span>
+                </label>
+                <label class="mode-card" data-mode="final">
+                  <input type="radio" name="mode" value="final" />
+                  <strong>仅最终状态</strong>
+                  <span>只保留收盘时的事件结果</span>
+                </label>
+              </div>
+              <label class="checkline">
+                <input type="checkbox" id="bothModes" />
+                同时渲染另一种模式（耗时约翻倍）
+              </label>
+            </div>
+
+            <div class="field">
+              <label for="bgmSelect">背景音乐</label>
+              <div class="row">
+                <select id="bgmSelect"></select>
+                <button type="button" id="previewBgmBtn" class="ghost">试听</button>
+              </div>
+              <audio id="bgmAudio" hidden controls></audio>
+            </div>
+
+            <div class="field">
+              <div class="field-head">
+                <span class="label">标识股票</span>
+                <span class="counter"><b id="markCount">0</b> / 30</span>
+              </div>
+              <p class="hint">
+                标识原因会显示在股票名的同侧方向（名字在上方则原因在上方），并在视频中强制显示。
+              </p>
+
+              <div class="mark-add">
+                <input id="markNameInput" list="stockOptions" maxlength="20" placeholder="股票名称，如 西安饮食" />
+                <datalist id="stockOptions"></datalist>
+                <input id="markReasonInput" maxlength="24" placeholder="标识原因（≤24 字）" />
+                <button type="button" id="addMarkBtn" class="ghost">添加</button>
+              </div>
+
+              <div id="markList" class="mark-list"></div>
+
+              <div class="mark-actions">
+                <button type="button" id="saveMarksBtn" class="ghost">保存到仓库</button>
+                <button type="button" id="clearMarksBtn" class="ghost danger">清空</button>
+                <span id="markHint" class="hint"></span>
+              </div>
+            </div>
+
+            <details class="advanced">
+              <summary>高级设置</summary>
+              <div class="advanced-grid">
+                <label>
+                  时长（秒）
+                  <input id="durationInput" type="number" min="10" max="900" step="10" value="180" />
+                </label>
+                <label>
+                  帧率
+                  <select id="fpsSelect">
+                    <option value="24">24</option>
+                    <option value="30" selected>30</option>
+                    <option value="60">60</option>
+                  </select>
+                </label>
+                <label>
+                  分辨率
+                  <select id="resolutionSelect">
+                    <option value="720p">720p</option>
+                    <option value="1080p" selected>1080p</option>
+                    <option value="1440p">1440p</option>
+                    <option value="4k">4K</option>
+                  </select>
+                </label>
+                <label class="checkline compact">
+                  <input type="checkbox" id="excludeST" />
+                  指标排除 ST
+                </label>
+              </div>
+            </details>
+
+            <div class="submit-row">
+              <button type="submit" id="dispatchBtn" class="primary big">开始渲染</button>
+              <span id="dispatchHint" class="hint"></span>
+            </div>
+          </form>
+        </section>
+
+        <div class="side">
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h2>成片</h2>
+                <p>最近一次成功发布的回放视频。</p>
+              </div>
+              <button type="button" id="refreshReleasesBtn" class="ghost small">刷新</button>
+            </div>
+            <div id="videoWrap" class="video-wrap empty">还没有已发布的成片。</div>
+            <div id="videoMeta" class="video-meta"></div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h2>运行记录</h2>
+                <p>最近 12 次工作流运行。</p>
+              </div>
+              <button type="button" id="refreshRunsBtn" class="ghost small">刷新</button>
+            </div>
+            <ul id="runList" class="run-list"></ul>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" hidden></div>
+    <script src="app.js" defer></script>
+  </body>
+</html>

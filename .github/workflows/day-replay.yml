@@ -1,0 +1,199 @@
+name: A-share day replay
+
+run-name: 回放 ${{ inputs.mode || 'full' }} · ${{ inputs.date || 'auto' }} · ${{ inputs.bgm || 'StarSky' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: '交易日 YYYY-MM-DD（留空 = 自动探测最近归档）'
+        required: false
+        default: ''
+      mode:
+        description: '事件模式'
+        type: choice
+        options:
+          - full
+          - final
+          - both
+        default: full
+      duration:
+        description: '视频时长（秒）'
+        required: false
+        default: '180'
+      fps:
+        description: '帧率'
+        required: false
+        default: '30'
+      resolution:
+        description: '分辨率'
+        type: choice
+        options:
+          - 720p
+          - 1080p
+          - 1440p
+          - 4k
+        default: 1080p
+      exclude_st:
+        description: '指标是否排除 ST（true / false）'
+        required: false
+        default: 'false'
+      bgm:
+        description: '背景音乐文件（public/bgm 下，none = 静音）'
+        required: false
+        default: 'StarSky-TwoStepsFromHell.mp3'
+      marks:
+        description: '标识股票 JSON，例如 [{"name":"西安饮食","reason":"三连板龙头"}]'
+        required: false
+        default: ''
+
+  schedule:
+    # 每个工作日 17:00（北京时间）后渲染当天回放；节假日会自动回退到最近归档。
+    - cron: '0 9 * * 1-5'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: day-replay-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Shanghai
+  REPLAY_DATE: ${{ github.event.inputs.date || '' }}
+  REPLAY_MODE: ${{ github.event.inputs.mode || 'full' }}
+  REPLAY_DURATION: ${{ github.event.inputs.duration || '180' }}
+  REPLAY_FPS: ${{ github.event.inputs.fps || '30' }}
+  REPLAY_RESOLUTION: ${{ github.event.inputs.resolution || '1080p' }}
+  REPLAY_EXCLUDE_ST: ${{ github.event.inputs.exclude_st || 'false' }}
+  REPLAY_BGM: ${{ github.event.inputs.bgm || 'StarSky-TwoStepsFromHell.mp3' }}
+  REPLAY_MARKS: ${{ github.event.inputs.marks || '' }}
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install Chinese fonts and Chromium libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            fonts-noto-cjk \
+            libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
+            libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
+            libgbm1 libasound2t64 libdbus-1-3 libpango-1.0-0 libcairo2 \
+            libatspi2.0-0 libxext6 libx11-6 libxcb1 libxrender1 libexpat1 libglib2.0-0
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Cache Remotion headless browser
+        uses: actions/cache@v4
+        with:
+          path: node_modules/.remotion
+          key: remotion-browser-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Ensure Remotion headless browser
+        run: npx remotion browser ensure
+
+      - name: Fetch archive data
+        run: |
+          if [ -n "$REPLAY_DATE" ]; then
+            node scripts/fetch-data.mjs --date "$REPLAY_DATE" --out data/day.json
+          else
+            node scripts/fetch-data.mjs --date auto --out data/day.json
+          fi
+
+      - name: Merge marked stocks
+        run: |
+          node scripts/merge-marks.mjs \
+            --file config/marks.json \
+            --inline "$REPLAY_MARKS" \
+            --out out/marks.json
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Render videos and preview stills
+        run: |
+          set -euo pipefail
+          MODES="$REPLAY_MODE"
+          if [ "$MODES" = "both" ]; then
+            MODES="full final"
+          fi
+          for mode in $MODES; do
+            node scripts/build-props.mjs \
+              --mode "$mode" \
+              --duration "$REPLAY_DURATION" \
+              --fps "$REPLAY_FPS" \
+              --resolution "$REPLAY_RESOLUTION" \
+              --exclude-st "$REPLAY_EXCLUDE_ST" \
+              --marks out/marks.json \
+              --bgm "$REPLAY_BGM" \
+              --out "out/props-$mode.json"
+
+            VIDEO=$(node -p "require('./out/props-$mode.meta.json').videoName")
+            FRAME=$(node -p "require('./out/props-$mode.meta.json').previewFrame")
+
+            npx remotion render src/index.ts DayReplay "out/$VIDEO" \
+              --props="out/props-$mode.json" \
+              --concurrency=2
+
+            npx remotion still src/index.ts DayReplay "out/preview-$mode.png" \
+              --frame="$FRAME" \
+              --props="out/props-$mode.json"
+          done
+
+      - name: Show output files
+        if: always()
+        run: ls -lh out data || true
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          META=$(ls out/props-*.meta.json | head -n 1)
+          DATE=$(node -p "require('./$META').date")
+          MODE_LABEL=$(node -e "const m=process.argv[1];console.log(m==='both'?'完整切换 + 仅最终状态':m==='full'?'完整切换':'仅最终状态')" "$REPLAY_MODE")
+          BGM_LABEL=$(basename "$REPLAY_BGM" .mp3)
+          TAG="replay-${DATE}-${GITHUB_RUN_ID}"
+          TITLE="回放 ${DATE} · ${MODE_LABEL} · ${BGM_LABEL}"
+
+          {
+            echo "交易日：${DATE}"
+            echo "模式：${MODE_LABEL}"
+            echo "时长：${REPLAY_DURATION}s @ ${REPLAY_FPS}fps · ${REPLAY_RESOLUTION}"
+            echo "背景音乐：${BGM_LABEL}"
+            echo ""
+            echo "标识股票："
+            node -e "const m=require('./out/marks.json'); if(!m.length) console.log('- 无'); for (const x of m) console.log('- ' + x.name + '：' + x.reason)"
+            echo ""
+            echo "运行记录：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > out/release-notes.md
+
+          gh release create "$TAG" out/*.mp4 out/preview-*.png \
+            --title "$TITLE" \
+            --notes-file out/release-notes.md
+
+      - name: Upload artifact backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: ashare-replay-${{ github.run_id }}
+          path: |
+            out/*.mp4
+            out/preview-*.png
+            out/marks.json
+            data/day.json
+          retention-days: 14
+          if-no-files-found: error

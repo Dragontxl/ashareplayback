@@ -1,0 +1,342 @@
+/**
+ * 盯盘时间轴 · 管理员后台 API（Cloudflare Worker）
+ *
+ * 职责：
+ *   - 代理 GitHub API：触发 day-replay.yml、读取运行记录 / Release 成片、读写标识股票；
+ *   - 代理归档数据：按日期列出可标识的股票；
+ *   - 托管后台静态页面（admin/public）。
+ *
+ * 需要的 Worker 密钥（wrangler secret put）：
+ *   ADMIN_TOKEN  后台登录口令
+ *   GH_PAT       GitHub Personal Access Token（actions:write + contents:write）
+ *
+ * 普通变量见 wrangler.jsonc。
+ */
+
+const JSON_HEADERS = {
+  'content-type': 'application/json; charset=utf-8',
+  'cache-control': 'no-store',
+};
+
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), {status, headers: JSON_HEADERS});
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const MAX_MARKS = 30;
+const MAX_NAME = 20;
+const MAX_REASON = 24;
+
+const cleanName = (value) => String(value ?? '').replace(/\s/g, '').slice(0, MAX_NAME);
+const cleanReason = (value) =>
+  String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_REASON);
+
+function normalizeMarks(input) {
+  const list = Array.isArray(input) ? input : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const name = cleanName(item.name);
+    const reason = cleanReason(item.reason);
+    if (!name || !reason || seen.has(name)) continue;
+    seen.add(name);
+    out.push({name, reason});
+    if (out.length >= MAX_MARKS) break;
+  }
+  return out;
+}
+
+/** 定长比较，避免通过响应时间猜测口令。 */
+function safeEqual(a, b) {
+  const x = String(a);
+  const y = String(b);
+  if (x.length !== y.length) return false;
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x.charCodeAt(i) ^ y.charCodeAt(i);
+  return diff === 0;
+}
+
+function requireAuth(request, env) {
+  const header = request.headers.get('authorization') || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!env.ADMIN_TOKEN || !token || !safeEqual(token, env.ADMIN_TOKEN)) {
+    throw new HttpError(401, '登录口令不正确或已失效');
+  }
+}
+
+const repoPath = (env) => `/repos/${env.GH_OWNER}/${env.GH_REPO}`;
+
+async function gh(env, path, init = {}) {
+  const headers = {
+    authorization: `Bearer ${env.GH_PAT}`,
+    accept: 'application/vnd.github+json',
+    'user-agent': 'ashare-admin',
+    'x-github-api-version': '2022-11-28',
+    ...(init.body ? {'content-type': 'application/json'} : {}),
+    ...(init.headers || {}),
+  };
+  const res = await fetch(`https://api.github.com${path}`, {...init, headers});
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  if (!res.ok) {
+    const message = typeof data === 'object' && data?.message ? data.message : `GitHub ${res.status}`;
+    throw new HttpError(res.status === 404 ? 404 : 502, message);
+  }
+  return data;
+}
+
+const decodeBase64Utf8 = (value) => {
+  const binary = atob(String(value).replace(/\s/g, ''));
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+};
+
+const encodeBase64Utf8 = (value) => {
+  const bytes = new TextEncoder().encode(value);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+};
+
+async function readMarksFile(env) {
+  try {
+    const file = await gh(env, `${repoPath(env)}/contents/config/marks.json?ref=main`);
+    const text = decodeBase64Utf8(file.content);
+    const parsed = JSON.parse(text);
+    return {marks: normalizeMarks(Array.isArray(parsed) ? parsed : parsed?.marks), sha: file.sha};
+  } catch (err) {
+    if (err.status === 404) return {marks: [], sha: null};
+    throw err;
+  }
+}
+
+async function writeMarksFile(env, marks) {
+  const {sha} = await readMarksFile(env);
+  const body = {
+    message: `chore(admin): 更新标识股票 ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+    content: encodeBase64Utf8(`${JSON.stringify(marks, null, 2)}\n`),
+    branch: 'main',
+    ...(sha ? {sha} : {}),
+  };
+  const res = await gh(env, `${repoPath(env)}/contents/config/marks.json`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  });
+  return {sha: res?.content?.sha || null, marks};
+}
+
+async function listStocks(env, date) {
+  const url = `${env.ARCHIVE_BASE}/${date}.json`;
+  const res = await fetch(url, {
+    headers: {
+      'user-agent': 'ashare-admin',
+      accept: 'application/json',
+    },
+    cf: {cacheTtl: 1800, cacheEverything: true},
+  });
+  if (!res.ok) throw new HttpError(404, `${date} 没有可用归档（HTTP ${res.status}）`);
+  const raw = await res.json();
+  const byName = new Map();
+  const add = (name, symbol) => {
+    const key = cleanName(name);
+    if (!key) return;
+    const item = byName.get(key) || {name: key, symbol: ''};
+    if (symbol && !item.symbol) item.symbol = String(symbol);
+    byName.set(key, item);
+  };
+  for (const stock of raw?.review?.stocks || []) {
+    add(stock?.stock_chi_name || stock?.name, stock?.symbol);
+  }
+  const events = raw?.monitor?.events || raw?.events || {};
+  for (const cat of Object.values(events)) {
+    for (const rawName of cat?.event || []) {
+      const name = String(rawName || '').split(',')[0];
+      add(name, '');
+    }
+  }
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+}
+
+const runSummary = (run) => ({
+  id: run.id,
+  runNumber: run.run_number,
+  title: run.display_title || run.name || `run #${run.run_number}`,
+  name: run.name,
+  event: run.event,
+  status: run.status,
+  conclusion: run.conclusion,
+  createdAt: run.created_at,
+  updatedAt: run.updated_at,
+  htmlUrl: run.html_url,
+  headSha: run.head_sha,
+});
+
+const releaseSummary = (release) => ({
+  id: release.id,
+  tag: release.tag_name,
+  name: release.name || release.tag_name,
+  body: release.body || '',
+  createdAt: release.created_at,
+  htmlUrl: release.html_url,
+  assets: (release.assets || []).map((asset) => ({
+    id: asset.id,
+    name: asset.name,
+    size: asset.size,
+    contentType: asset.content_type,
+    downloadUrl: asset.browser_download_url,
+    updatedAt: asset.updated_at,
+  })),
+});
+
+function validateDispatch(body, env) {
+  const p = body || {};
+  const date = String(p.date || '').trim();
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError(400, '日期格式应为 YYYY-MM-DD');
+
+  const mode = String(p.mode || 'full');
+  if (!['full', 'final', 'both'].includes(mode)) throw new HttpError(400, '模式只能是 full / final / both');
+
+  const duration = Number(p.duration ?? 180);
+  if (!Number.isFinite(duration) || duration < 10 || duration > 900) {
+    throw new HttpError(400, '时长需要在 10–900 秒之间');
+  }
+
+  const fps = Number(p.fps ?? 30);
+  if (!Number.isFinite(fps) || fps < 1 || fps > 60) throw new HttpError(400, '帧率需要在 1–60 之间');
+
+  const resolution = String(p.resolution || '1080p');
+  if (!['720p', '1080p', '1440p', '4k'].includes(resolution)) {
+    throw new HttpError(400, '分辨率不受支持');
+  }
+
+  const bgm = String(p.bgm ?? 'StarSky-TwoStepsFromHell.mp3');
+  const bgms = (env.BGM_TRACKS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (bgm !== 'none' && bgms.length > 0 && !bgms.includes(bgm)) {
+    throw new HttpError(400, '背景音乐不在可选列表里');
+  }
+
+  return {
+    date,
+    mode,
+    duration: String(Math.round(duration)),
+    fps: String(Math.round(fps)),
+    resolution,
+    excludeST: p.excludeST === true ? 'true' : 'false',
+    bgm,
+    marks: normalizeMarks(p.marks),
+  };
+}
+
+async function api(request, env, url) {
+  const path = url.pathname;
+  const method = request.method.toUpperCase();
+
+  if (path === '/api/health') return json({ok: true, at: new Date().toISOString()});
+
+  requireAuth(request, env);
+
+  if (path === '/api/config' && method === 'GET') {
+    const {marks} = await readMarksFile(env);
+    return json({
+      repo: `${env.GH_OWNER}/${env.GH_REPO}`,
+      workflow: env.GH_WORKFLOW,
+      archiveBase: env.ARCHIVE_BASE,
+      bgms: (env.BGM_TRACKS || '').split(',').map((s) => s.trim()).filter(Boolean),
+      defaultBgm: 'StarSky-TwoStepsFromHell.mp3',
+      limits: {maxMarks: MAX_MARKS, maxName: MAX_NAME, maxReason: MAX_REASON},
+      defaults: {mode: 'full', duration: 180, fps: 30, resolution: '1080p', excludeST: false},
+      marks,
+    });
+  }
+
+  if (path === '/api/stocks' && method === 'GET') {
+    const date = String(url.searchParams.get('date') || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError(400, '请提供 YYYY-MM-DD 日期');
+    const stocks = await listStocks(env, date);
+    return json({date, count: stocks.length, stocks});
+  }
+
+  if (path === '/api/marks' && method === 'GET') {
+    return json(await readMarksFile(env));
+  }
+
+  if (path === '/api/marks' && method === 'PUT') {
+    const body = await request.json().catch(() => null);
+    if (!body) throw new HttpError(400, '请求体不是合法 JSON');
+    const marks = normalizeMarks(body.marks);
+    if (marks.length === 0) throw new HttpError(400, '至少保留一条标识股票，或使用清空按钮');
+    return json(await writeMarksFile(env, marks));
+  }
+
+  if (path === '/api/marks' && method === 'DELETE') {
+    return json(await writeMarksFile(env, []));
+  }
+
+  if (path === '/api/dispatch' && method === 'POST') {
+    const body = await request.json().catch(() => null);
+    if (!body) throw new HttpError(400, '请求体不是合法 JSON');
+    const input = validateDispatch(body, env);
+    await gh(env, `${repoPath(env)}/actions/workflows/${env.GH_WORKFLOW}/dispatches`, {
+      method: 'POST',
+      body: JSON.stringify({
+        ref: 'main',
+        inputs: {
+          date: input.date,
+          mode: input.mode,
+          duration: input.duration,
+          fps: input.fps,
+          resolution: input.resolution,
+          exclude_st: input.excludeST,
+          bgm: input.bgm,
+          marks: JSON.stringify(input.marks),
+        },
+      }),
+    });
+    return json({ok: true, dispatchedAt: new Date().toISOString(), input});
+  }
+
+  if (path === '/api/runs' && method === 'GET') {
+    const runs = await gh(env, `${repoPath(env)}/actions/runs?per_page=12`);
+    return json({runs: (runs.workflow_runs || []).map(runSummary)});
+  }
+
+  if (path === '/api/releases' && method === 'GET') {
+    const releases = await gh(env, `${repoPath(env)}/releases?per_page=10`);
+    return json({
+      releases: (releases || []).filter((r) => String(r.tag_name || '').startsWith('replay-')).map(releaseSummary),
+    });
+  }
+
+  throw new HttpError(404, '接口不存在');
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith('/api/')) {
+      return env.ASSETS.fetch(request);
+    }
+    try {
+      return await api(request, env, url);
+    } catch (err) {
+      const status = err instanceof HttpError ? err.status : 500;
+      const message = err?.message || '服务异常';
+      if (status >= 500) console.error(`[api] ${url.pathname} -> ${message}`);
+      return json({error: message}, status);
+    }
+  },
+};
