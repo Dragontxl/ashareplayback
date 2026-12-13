@@ -565,6 +565,7 @@ async function dispatch() {
     excludeST: $('excludeST').checked,
     bgm: $('bgmSelect').value || 'none',
     uploadBili: $('uploadBili').checked,
+    title: $('titleInput').value.trim() || '今日盘面，谁吃肉？谁吃面',
     marks: state.marks
       .map((m) => ({name: String(m.name || '').replace(/\s/g, ''), reason: String(m.reason || '').trim()}))
       .filter((m) => m.name && m.reason),

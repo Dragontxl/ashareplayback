@@ -54,6 +54,10 @@ on:
         description: '成片后上传到B站（true / false）'
         required: false
         default: 'true'
+      title:
+        description: '视频标题（B站投稿 / 发布标题）'
+        required: false
+        default: '今日盘面，谁吃肉？谁吃面'
   # 定时触发由 cron-job.org 负责：每周 1–5 15:06（Asia/Shanghai）调用本 workflow。
   # 非交易日会在 precheck 阶段停止执行。
 
@@ -76,6 +80,7 @@ env:
   REPLAY_MARKS: ${{ github.event.inputs.marks || '' }}
   REPLAY_EVENTS: ${{ github.event.inputs.events || '' }}
   REPLAY_UPLOAD_BILI: ${{ github.event.inputs.upload_bili || 'true' }}
+  REPLAY_TITLE: ${{ github.event.inputs.title || '今日盘面，谁吃肉？谁吃面' }}
 
 jobs:
   precheck:
@@ -221,9 +226,10 @@ jobs:
           MODE_LABEL=$(node -e "const m=process.argv[1];console.log(m==='both'?'完整切换 + 仅最终状态':m==='full'?'完整切换':'仅最终状态')" "$REPLAY_MODE")
           BGM_LABEL=$(basename "$REPLAY_BGM" .mp3)
           TAG="replay-${DATE}-${GITHUB_RUN_ID}"
-          TITLE="回放 ${DATE} · ${MODE_LABEL} · ${BGM_LABEL}"
+          TITLE="${REPLAY_TITLE}"
 
           {
+            echo "标题：${REPLAY_TITLE}"
             echo "交易日：${DATE}"
             echo "模式：${MODE_LABEL}"
             echo "时长：${REPLAY_DURATION}s @ ${REPLAY_FPS}fps · ${REPLAY_RESOLUTION}"
@@ -298,11 +304,10 @@ jobs:
           DATE=$(node -p "require('./$META').date")
           VIDEO=$(ls out/*.mp4 | grep -- '-full-' | head -n 1 || true)
           [ -n "$VIDEO" ] || VIDEO=$(ls out/*.mp4 | head -n 1)
-          MODE_LABEL=$(node -e "const m=process.argv[1];console.log(m==='both'?'完整切换 + 仅最终状态':m==='full'?'完整切换':'仅最终状态')" "$REPLAY_MODE")
           echo "video_key=replay/$DATE/$REPLAY_MODE/$REPLAY_RESOLUTION/$(basename "$VIDEO")" >> "$GITHUB_OUTPUT"
-          echo "bili_title=$DATE A股全天盯盘回放（$MODE_LABEL）" >> "$GITHUB_OUTPUT"
-          echo "bili_tags=股市,A股,盯盘,复盘" >> "$GITHUB_OUTPUT"
-          echo "bili_desc=A股全天盯盘时间轴回放 · $DATE · $MODE_LABEL · ${REPLAY_DURATION}s@${REPLAY_FPS}fps · $REPLAY_RESOLUTION" >> "$GITHUB_OUTPUT"
+          echo "bili_title=$REPLAY_TITLE" >> "$GITHUB_OUTPUT"
+          echo "bili_tags=复盘,盯盘,A股,盘面,吃肉,吃面" >> "$GITHUB_OUTPUT"
+          echo "bili_desc=盘面发生了什么异动，哪家吃肉？谁家吃面？" >> "$GITHUB_OUTPUT"
 
       - name: Upload artifact backup
         uses: actions/upload-artifact@v4
@@ -316,6 +321,32 @@ jobs:
             data/day.json
           retention-days: 14
           if-no-files-found: error
+
+      - name: Notify WeCom
+        if: always()
+        env:
+          WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WECOM_WEBHOOK_URL:-}" ]; then echo "未配置 WECOM_WEBHOOK_URL，跳过通知"; exit 0; fi
+          META=$(ls out/props-*.meta.json 2>/dev/null | head -n 1 || true)
+          DATE=$( [ -n "${META:-}" ] && node -p "require('./$META').date" 2>/dev/null || echo "未知" )
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          {
+            if [ "${JOB_STATUS:-success}" = "success" ]; then
+              printf '%s\n' '✅ <font color="info">A股全天盯盘回放完成</font>' \
+                "> 标题：${REPLAY_TITLE}" \
+                "> 交易日：${DATE} · ${REPLAY_MODE} · ${REPLAY_DURATION}s@${REPLAY_FPS}fps · ${REPLAY_RESOLUTION}" \
+                "> [查看运行日志](${RUN_URL})"
+            else
+              printf '%s\n' '❌ <font color="warning">A股全天盯盘回放失败</font>' \
+                "> 标题：${REPLAY_TITLE}" \
+                "> 交易日：${DATE} · ${REPLAY_MODE} · ${REPLAY_RESOLUTION}" \
+                "> [查看运行日志](${RUN_URL})"
+            fi
+          } > out/notify.md
+          node scripts/wechat-notify.mjs out/notify.md
 
   upload-bili:
     name: 上传B站

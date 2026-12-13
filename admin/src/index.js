@@ -245,6 +245,9 @@ const releaseSummary = (release) => ({
   })),
 });
 
+const DEFAULT_TITLE = '今日盘面，谁吃肉？谁吃面';
+const MAX_TITLE = 60;
+
 function validateDispatch(body, env) {
   const p = body || {};
   const date = String(p.date || '').trim();
@@ -281,6 +284,7 @@ function validateDispatch(body, env) {
     excludeST: p.excludeST === true ? 'true' : 'false',
     bgm,
     uploadBili: p.uploadBili === false ? 'false' : 'true',
+    title: String(p.title || DEFAULT_TITLE).replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE) || DEFAULT_TITLE,
     marks: normalizeMarks(p.marks),
     events: normalizeEvents(p.events),
   };
@@ -304,7 +308,7 @@ async function api(request, env, url) {
       bgms: (env.BGM_TRACKS || '').split(',').map((s) => s.trim()).filter(Boolean),
       defaultBgm: 'StarSky-TwoStepsFromHell.mp3',
       limits: {maxMarks: MAX_MARKS, maxName: MAX_NAME, maxReason: MAX_REASON},
-      defaults: {mode: 'full', duration: 180, fps: 30, resolution: '1080p', excludeST: false},
+      defaults: {mode: 'full', duration: 180, fps: 30, resolution: '1080p', excludeST: false, title: DEFAULT_TITLE},
       marks,
       events,
     });
@@ -364,6 +368,7 @@ async function api(request, env, url) {
           exclude_st: input.excludeST,
           bgm: input.bgm,
           upload_bili: input.uploadBili,
+          title: input.title,
           marks: JSON.stringify(input.marks),
           events: JSON.stringify(input.events),
         },

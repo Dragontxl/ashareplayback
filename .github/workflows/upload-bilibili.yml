@@ -11,17 +11,17 @@ on:
         description: '视频标题（默认取文件名）'
         required: false
         type: string
-        default: ''
+        default: '今日盘面，谁吃肉？谁吃面'
       tags:
         description: '标签逗号分隔'
         required: false
         type: string
-        default: '股市,A股,盯盘,复盘'
+        default: '复盘,盯盘,A股,盘面,吃肉,吃面'
       desc:
         description: '简介'
         required: false
         type: string
-        default: 'A股全天盯盘时间轴回放：上证指数分时、个股涨跌停/炸板、板块异动与盘中事件。'
+        default: '盘面发生了什么异动，哪家吃肉？谁家吃面？'
       visibility:
         description: '公开/仅自己可见'
         required: false
@@ -35,15 +35,15 @@ on:
       title:
         required: false
         type: string
-        default: ''
+        default: '今日盘面，谁吃肉？谁吃面'
       tags:
         required: false
         type: string
-        default: '股市,A股,盯盘,复盘'
+        default: '复盘,盯盘,A股,盘面,吃肉,吃面'
       desc:
         required: false
         type: string
-        default: 'A股全天盯盘时间轴回放：上证指数分时、个股涨跌停/炸板、板块异动与盘中事件。'
+        default: '盘面发生了什么异动，哪家吃肉？谁家吃面？'
       visibility:
         required: false
         type: string
@@ -99,3 +99,27 @@ jobs:
             --tags '${{ inputs.tags }}' \
             --desc '${{ inputs.desc }}' \
             --visibility '${{ inputs.visibility }}'
+
+      - name: Notify WeCom
+        if: always()
+        env:
+          WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          if [ -z "${WECOM_WEBHOOK_URL:-}" ]; then echo "未配置 WECOM_WEBHOOK_URL，跳过通知"; exit 0; fi
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          {
+            if [ "${JOB_STATUS:-success}" = "success" ]; then
+              printf '%s\n' '✅ <font color="info">B站上传成功</font>' \
+                "> 标题：${{ inputs.title }}" \
+                "> 视频：${{ inputs.video_key }}" \
+                "> [查看运行日志](${RUN_URL})"
+            else
+              printf '%s\n' '❌ <font color="warning">B站上传失败</font>' \
+                "> 标题：${{ inputs.title }}" \
+                "> 视频：${{ inputs.video_key }}" \
+                "> [查看运行日志](${RUN_URL})"
+            fi
+          } > out/notify.md
+          node scripts/wechat-notify.mjs out/notify.md

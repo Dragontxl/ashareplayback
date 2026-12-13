@@ -555,6 +555,10 @@ button:disabled {
   color: var(--muted);
 }
 
+.advanced-grid label.wide {
+  grid-column: 1 / -1;
+}
+
 .submit-row {
   display: flex;
   align-items: center;
