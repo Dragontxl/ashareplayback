@@ -89,6 +89,7 @@ CI 中做了这些适配：
 - **盘中事件**：填写盘面时间（如 `10:25:30`）、显示时长（播放秒数，1–60）和事件文案（≤40 字），保存到 `config/events.json`。视频播到对应盘面时间时会显示提示卡与竖向标记线，最多同时展示 3 条。
 - **背景音乐**：默认 `StarSky-TwoStepsFromHell.mp3`，可选 `public/bgm` 下的其它曲目或静音。
 - **成片查看**：每次渲染会把 mp4 / 预览图发布成 GitHub Release，后台直接内嵌播放并给出下载链接。
+- **成片归档（R2）**：渲染完成后同步上传到 R2 bucket（`ashare`）的 `replay/<日期>/<模式>/<分辨率>/`，可通过 `https://ashare.ldragon.xyz/<路径>` 直接访问；R2 只保留最近 3 天的产物，更早对象自动删除。
 - **运行记录**：展示最近 12 次运行的排队 / 运行中 / 成功 / 失败状态。
 
 ### 部署
@@ -110,7 +111,7 @@ Worker 需要两个密钥：
 | `ADMIN_TOKEN` | 后台登录口令，前端只在 `localStorage` 里保存 |
 | `GH_PAT` | GitHub Token，需要 `actions:write`（触发 workflow）和 `contents:write`（保存 `config/marks.json`） |
 
-`main` 分支上 `admin/**` 的改动会通过 `.github/workflows/deploy-admin.yml` 自动部署；仓库 Secrets 需要配置 `CF_API_TOKEN`、`CF_ACCOUNT_ID`、`GH_PAT`、`ADMIN_TOKEN`。
+`main` 分支上 `admin/**` 的改动会通过 `.github/workflows/deploy-admin.yml` 自动部署；仓库 Secrets 需要配置 `CF_API_TOKEN`、`CF_ACCOUNT_ID`、`GH_PAT`、`ADMIN_TOKEN`。成片归档到 R2 还需要 `R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`R2_BUCKET_NAME`（由 `.github/workflows/day-replay.yml` 的「Upload release assets to R2 and prune (3 days)」步骤使用）。
 
 > 所有令牌都只通过 `wrangler secret` / GitHub Secrets 注入，不会写进仓库文件。
 
