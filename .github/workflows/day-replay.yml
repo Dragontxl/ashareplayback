@@ -50,10 +50,12 @@ on:
         description: '盘中事件 JSON，例如 [{"time":"10:25:30","duration":8,"text":"券商异动"}]'
         required: false
         default: ''
-
-  schedule:
-    # 每个工作日 17:00（北京时间）后渲染当天回放；节假日会自动回退到最近归档。
-    - cron: '0 9 * * 1-5'
+      upload_bili:
+        description: '成片后上传到B站（true / false）'
+        required: false
+        default: 'true'
+  # 定时触发由 cron-job.org 负责：每周 1–5 15:06（Asia/Shanghai）调用本 workflow。
+  # 非交易日会在 precheck 阶段停止执行。
 
 permissions:
   contents: write
@@ -73,12 +75,49 @@ env:
   REPLAY_BGM: ${{ github.event.inputs.bgm || 'StarSky-TwoStepsFromHell.mp3' }}
   REPLAY_MARKS: ${{ github.event.inputs.marks || '' }}
   REPLAY_EVENTS: ${{ github.event.inputs.events || '' }}
+  REPLAY_UPLOAD_BILI: ${{ github.event.inputs.upload_bili || 'true' }}
 
 jobs:
+  precheck:
+    name: 交易日判定
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      should_run: ${{ steps.trading.outputs.should_run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check trading day
+        id: trading
+        run: |
+          set -euo pipefail
+          TODAY=$(TZ=Asia/Shanghai date +%Y-%m-%d)
+          TARGET="${REPLAY_DATE:-}"
+          if [ -n "$TARGET" ] && [ "$TARGET" != "$TODAY" ]; then
+            echo "目标日期 $TARGET 非今天（历史日期手动运行），跳过交易日判定"
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CN=$(TZ=Asia/Shanghai date +%m月%d日)
+          if node scripts/check-trading-day.mjs "$CN"; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::今天（$CN）不是交易日，停止执行"
+          fi
+
   render:
+    name: 渲染回放
     runs-on: ubuntu-latest
     timeout-minutes: 90
-
+    needs: [precheck]
+    if: needs.precheck.outputs.should_run == 'true'
+    outputs:
+      video_key: ${{ steps.outputs.outputs.video_key }}
+      bili_title: ${{ steps.outputs.outputs.bili_title }}
+      bili_tags: ${{ steps.outputs.outputs.bili_tags }}
+      bili_desc: ${{ steps.outputs.outputs.bili_desc }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -172,6 +211,7 @@ jobs:
         run: ls -lh out data || true
 
       - name: Publish release assets
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -233,7 +273,7 @@ jobs:
             echo "R2 上传：$KEY"
           done
 
-          # 只保留最近 3 天的产物，删除更早的对象
+          # 只保留最近 3 天的产物，删除更早的对象（按上传时间判定）
           CUTOFF=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
           aws s3api list-objects-v2 --bucket "$R2_BUCKET_NAME" --prefix "replay/" \
             --query 'Contents[]' --output json --endpoint-url "$ENDPOINT" \
@@ -248,6 +288,22 @@ jobs:
                   && echo "R2 清理：$key"
               done || true
 
+      - name: Export outputs for Bilibili upload
+        if: always()
+        id: outputs
+        run: |
+          set -euo pipefail
+          ls out/*.mp4 >/dev/null 2>&1 || { echo '没有成片可上传B站'; exit 0; }
+          META=$(ls out/props-*.meta.json | head -n 1)
+          DATE=$(node -p "require('./$META').date")
+          VIDEO=$(ls out/*.mp4 | grep -- '-full-' | head -n 1 || true)
+          [ -n "$VIDEO" ] || VIDEO=$(ls out/*.mp4 | head -n 1)
+          MODE_LABEL=$(node -e "const m=process.argv[1];console.log(m==='both'?'完整切换 + 仅最终状态':m==='full'?'完整切换':'仅最终状态')" "$REPLAY_MODE")
+          echo "video_key=replay/$DATE/$REPLAY_MODE/$REPLAY_RESOLUTION/$(basename "$VIDEO")" >> "$GITHUB_OUTPUT"
+          echo "bili_title=$DATE A股全天盯盘回放（$MODE_LABEL）" >> "$GITHUB_OUTPUT"
+          echo "bili_tags=股市,A股,盯盘,复盘" >> "$GITHUB_OUTPUT"
+          echo "bili_desc=A股全天盯盘时间轴回放 · $DATE · $MODE_LABEL · ${REPLAY_DURATION}s@${REPLAY_FPS}fps · $REPLAY_RESOLUTION" >> "$GITHUB_OUTPUT"
+
       - name: Upload artifact backup
         uses: actions/upload-artifact@v4
         with:
@@ -260,3 +316,16 @@ jobs:
             data/day.json
           retention-days: 14
           if-no-files-found: error
+
+  upload-bili:
+    name: 上传B站
+    needs: [render]
+    if: inputs.upload_bili == 'true' && needs.render.result == 'success' && needs.render.outputs.video_key != ''
+    uses: ./.github/workflows/upload-bilibili.yml
+    with:
+      video_key: ${{ needs.render.outputs.video_key }}
+      title: ${{ needs.render.outputs.bili_title }}
+      tags: ${{ needs.render.outputs.bili_tags }}
+      desc: ${{ needs.render.outputs.bili_desc }}
+      visibility: 'public'
+    secrets: inherit

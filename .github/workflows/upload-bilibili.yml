@@ -1,0 +1,101 @@
+name: 上传到B站
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_key:
+        description: 'R2 上的视频 key，例如 replay/2026-12-11/full/720p/replay-2026-12-11-full-720p.mp4'
+        required: true
+        type: string
+      title:
+        description: '视频标题（默认取文件名）'
+        required: false
+        type: string
+        default: ''
+      tags:
+        description: '标签逗号分隔'
+        required: false
+        type: string
+        default: '股市,A股,盯盘,复盘'
+      desc:
+        description: '简介'
+        required: false
+        type: string
+        default: 'A股全天盯盘时间轴回放：上证指数分时、个股涨跌停/炸板、板块异动与盘中事件。'
+      visibility:
+        description: '公开/仅自己可见'
+        required: false
+        type: string
+        default: 'public'
+  workflow_call:
+    inputs:
+      video_key:
+        required: true
+        type: string
+      title:
+        required: false
+        type: string
+        default: ''
+      tags:
+        required: false
+        type: string
+        default: '股市,A股,盯盘,复盘'
+      desc:
+        required: false
+        type: string
+        default: 'A股全天盯盘时间轴回放：上证指数分时、个股涨跌停/炸板、板块异动与盘中事件。'
+      visibility:
+        required: false
+        type: string
+        default: 'public'
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TZ: Asia/Shanghai
+      CHROME_BIN: /usr/bin/google-chrome-stable
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+      PLATFORM_TOKEN: ${{ secrets.PLATFORM_TOKEN }}
+      WORKER_URL: ${{ secrets.WORKER_URL }}
+      GH_PAT: ${{ secrets.GH_PAT }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - name: Install Google Chrome and Chinese fonts
+        run: |
+          sudo apt-get update
+          wget -q -O /tmp/google-chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/google-chrome.deb || true
+          sudo apt-get install -f -y
+          sudo apt-get install -y fonts-noto-cjk fonts-wqy-zenhei fonts-wqy-microhei 2>/dev/null || true
+          sudo fc-cache -fv >/dev/null 2>&1
+          google-chrome-stable --version
+
+      - name: Clone reference uploader and build
+        run: |
+          git clone --depth 1 "https://x-access-token:${GH_PAT}@github.com/Dragontxl/one_minute_recap.git" uploader
+          cd uploader
+          go build -o w2v .
+
+      - name: Upload to Bilibili (headless + preset cookie)
+        run: |
+          cd uploader
+          ./w2v upload-bili \
+            --from-r2 --video '${{ inputs.video_key }}' \
+            --title '${{ inputs.title }}' \
+            --tags '${{ inputs.tags }}' \
+            --desc '${{ inputs.desc }}' \
+            --visibility '${{ inputs.visibility }}'

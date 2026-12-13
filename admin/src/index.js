@@ -280,6 +280,7 @@ function validateDispatch(body, env) {
     resolution,
     excludeST: p.excludeST === true ? 'true' : 'false',
     bgm,
+    uploadBili: p.uploadBili === false ? 'false' : 'true',
     marks: normalizeMarks(p.marks),
     events: normalizeEvents(p.events),
   };
@@ -362,6 +363,7 @@ async function api(request, env, url) {
           resolution: input.resolution,
           exclude_st: input.excludeST,
           bgm: input.bgm,
+          upload_bili: input.uploadBili,
           marks: JSON.stringify(input.marks),
           events: JSON.stringify(input.events),
         },

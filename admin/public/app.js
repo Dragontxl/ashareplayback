@@ -564,6 +564,7 @@ async function dispatch() {
     resolution: $('resolutionSelect').value || '1080p',
     excludeST: $('excludeST').checked,
     bgm: $('bgmSelect').value || 'none',
+    uploadBili: $('uploadBili').checked,
     marks: state.marks
       .map((m) => ({name: String(m.name || '').replace(/\s/g, ''), reason: String(m.reason || '').trim()}))
       .filter((m) => m.name && m.reason),
