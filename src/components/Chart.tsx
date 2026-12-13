@@ -12,6 +12,7 @@ import {
   getVisibleMarketSegments,
   type ChartGeometry,
   type EventLayout,
+  type PlacedCustomEvent,
 } from '../replay/model';
 import type {MonitorData} from '../types';
 
@@ -27,6 +28,9 @@ type Props = {
   playFrames: number;
   /** 归一化股票名 -> 标识原因 */
   marks: Record<string, string>;
+  /** 管理员添加的盘中事件（已映射到时间轴） */
+  customEvents: PlacedCustomEvent[];
+  fps: number;
 };
 
 const axisClock = (folded: number) =>
@@ -52,6 +56,8 @@ export const Chart: React.FC<Props> = ({
   introFrames,
   playFrames,
   marks,
+  customEvents,
+  fps,
 }) => {
   const markCount = Object.keys(marks).length;
   const indexPoint = getIndexAtCutoff(data, cutoff);
@@ -235,6 +241,18 @@ export const Chart: React.FC<Props> = ({
     const revealFrame = introFrames + ((plotTime - range.start) / span) * playFrames;
     return Math.max(0, Math.min(1, (frame - revealFrame + 1) / 5));
   };
+
+  // 盘中事件：按盘面时间出现，按「播放秒数」停留
+  const activeCustomEvents = useMemo(() => {
+    const span = Math.max(1, range.end - range.start);
+    return customEvents
+      .map((event) => {
+        const startFrame = introFrames + ((event.plotTime - range.start) / span) * playFrames;
+        return {event, startFrame, endFrame: startFrame + event.durationSeconds * fps};
+      })
+      .filter(({startFrame, endFrame}) => frame >= startFrame - 0.5 && frame <= endFrame)
+      .slice(0, 3);
+  }, [customEvents, fps, frame, introFrames, playFrames, range.end, range.start]);
 
   const changeColor =
     indexPoint == null ? COLORS.muted : indexPoint.change >= 0 ? COLORS.up : COLORS.down;
@@ -451,6 +469,36 @@ export const Chart: React.FC<Props> = ({
               </text>
             </g>
           ) : null}
+
+          {/* 盘中事件标记线 */}
+          {activeCustomEvents.map(({event, startFrame, endFrame}) => (
+            <g
+              key={`ce-${event.time}-${event.text}`}
+              opacity={Math.min(
+                1,
+                Math.max(0, Math.min((frame - startFrame + 1) / 8, (endFrame - frame + 1) / 10)),
+              )}
+            >
+              <line
+                x1={geometry.xOf(event.plotTime)}
+                y1={geometry.top}
+                x2={geometry.xOf(event.plotTime)}
+                y2={geometry.top + geometry.height}
+                stroke="#f59e0b"
+                strokeWidth={2}
+                strokeDasharray="6 5"
+                opacity={0.7}
+              />
+              <circle
+                cx={geometry.xOf(event.plotTime)}
+                cy={geometry.top + 6}
+                r={4.5}
+                fill="#f59e0b"
+                stroke="#ffffff"
+                strokeWidth={2}
+              />
+            </g>
+          ))}
 
           {/* 未来区域淡出 */}
           {cursorX < geometry.left + geometry.width ? (
@@ -699,6 +747,71 @@ export const Chart: React.FC<Props> = ({
           </text>
         </g>
       </svg>
+
+      {/* 盘中事件提示卡 */}
+      {activeCustomEvents.map(({event, startFrame, endFrame}, index) => {
+        const opacity = Math.min(
+          1,
+          Math.max(0, Math.min((frame - startFrame + 1) / 8, (endFrame - frame + 1) / 10)),
+        );
+        return (
+          <div
+            key={`ce-card-${event.time}-${event.text}`}
+            style={{
+              position: 'absolute',
+              left: CHART_BOX.left + CHART_BOX.width - 446,
+              top: CHART_BOX.top + 62 + index * 86,
+              width: 430,
+              padding: '10px 14px 11px',
+              borderRadius: 12,
+              border: '1px solid #fcd34d',
+              borderLeft: '4px solid #f59e0b',
+              background: 'rgba(255, 251, 235, 0.97)',
+              boxShadow: '0 12px 26px rgba(15, 23, 42, 0.12)',
+              fontFamily: FONT_STACK,
+              opacity,
+              zIndex: 6,
+            }}
+          >
+            <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: '#92400e',
+                  background: '#fde68a',
+                  borderRadius: 5,
+                  padding: '1px 7px',
+                  letterSpacing: 0.3,
+                }}
+              >
+                盘中事件
+              </span>
+              <span
+                style={{
+                  fontSize: 12,
+                  color: '#92400e',
+                  fontFamily: MONO_STACK,
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {event.time}
+              </span>
+            </div>
+            <div
+              style={{
+                marginTop: 4,
+                fontSize: 15,
+                fontWeight: 700,
+                color: COLORS.ink,
+                lineHeight: 1.45,
+              }}
+            >
+              {event.text}
+            </div>
+          </div>
+        );
+      })}
     </>
   );
 };

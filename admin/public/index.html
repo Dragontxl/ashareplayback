@@ -116,6 +116,31 @@
               </div>
             </div>
 
+            <div class="field">
+              <div class="field-head">
+                <span class="label">盘中事件</span>
+                <span class="counter"><b id="eventCount">0</b> / 20</span>
+              </div>
+              <p class="hint">
+                填写盘面时间（不是视频播放时间）。播放到该时间点后，事件会以提示卡出现在画面右上角。
+              </p>
+
+              <div class="event-add">
+                <input id="eventTimeInput" type="time" step="1" value="10:00:00" title="盘面时间" />
+                <input id="eventDurationInput" type="number" min="1" max="60" value="8" title="显示时长（播放秒数）" />
+                <input id="eventTextInput" maxlength="40" placeholder="盘中事件，如 券商板块异动" />
+                <button type="button" id="addEventBtn" class="ghost">添加</button>
+              </div>
+
+              <div id="eventList" class="event-list"></div>
+
+              <div class="mark-actions">
+                <button type="button" id="saveEventsBtn" class="ghost">保存到仓库</button>
+                <button type="button" id="clearEventsBtn" class="ghost danger">清空</button>
+                <span id="eventHint" class="hint">显示时长单位为秒（视频播放时长）</span>
+              </div>
+            </div>
+
             <details class="advanced">
               <summary>高级设置</summary>
               <div class="advanced-grid">

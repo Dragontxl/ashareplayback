@@ -1,5 +1,5 @@
 import type {EventCategory, IndicatorSample, MonitorData, StockInfo} from '../types';
-import type {EventMode} from '../config';
+import type {CustomEvent, EventMode} from '../config';
 
 export const REPLAY_START = 33600; // 09:20
 export const REPLAY_END = 48600; // 15:00（折叠午休后）
@@ -19,6 +19,42 @@ export const formatClock = (sec: number) => {
   const m = Math.floor((s % 3600) / 60);
   const ss = s % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+};
+
+/** HH:MM / HH:MM:SS（北京时间）转当天秒数。 */
+export const clockSeconds = (value: string) => {
+  const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(String(value || '').trim());
+  if (!match) return NaN;
+  return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] || 0);
+};
+
+export type PlacedCustomEvent = {
+  plotTime: number;
+  time: string;
+  text: string;
+  durationSeconds: number;
+};
+
+/** 把后台填写的盘面时间映射到折叠午休后的时间轴。 */
+export const placeCustomEvents = (
+  events: CustomEvent[],
+  range: {start: number; end: number},
+): PlacedCustomEvent[] => {
+  const out: PlacedCustomEvent[] = [];
+  for (const event of events) {
+    const seconds = clockSeconds(event.time);
+    if (!Number.isFinite(seconds)) continue;
+    if (seconds > LUNCH_START && seconds < LUNCH_END) continue;
+    const plotTime = seconds >= LUNCH_END ? seconds - LUNCH_GAP : seconds;
+    if (plotTime < range.start || plotTime > range.end) continue;
+    out.push({
+      plotTime,
+      time: formatClock(seconds),
+      text: event.text,
+      durationSeconds: event.duration,
+    });
+  }
+  return out.sort((a, b) => a.plotTime - b.plotTime);
 };
 
 export const formatDate = (value: string | undefined) => {

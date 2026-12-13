@@ -84,8 +84,9 @@ CI 中做了这些适配：
 
 `admin/` 是一个部署在 Cloudflare Workers 上的后台，用来触发渲染、维护标识股票和背景音乐：
 
-- **手动触发 workflow**：选择交易日、事件模式（完整切换 / 仅最终状态 / 两种都渲染）、时长、帧率、分辨率、背景音乐，直接调用 GitHub Actions 的 `workflow_dispatch`。
+- **手动触发 workflow**：选择交易日、事件模式（完整切换 / 仅最终状态 / 两种都渲染）、时长、帧率、分辨率、背景音乐、标识股票与盘中事件，直接调用 GitHub Actions 的 `workflow_dispatch`。
 - **标识股票**：填写股票名 + 标识原因（≤24 字），保存到仓库的 `config/marks.json`。渲染时标识股票会强制显示，原因竖排在股票名的同侧方向（名字在横轴上方，原因就在名字上方；否则在下方）。
+- **盘中事件**：填写盘面时间（如 `10:25:30`）、显示时长（播放秒数，1–60）和事件文案（≤40 字），保存到 `config/events.json`。视频播到对应盘面时间时会显示提示卡与竖向标记线，最多同时展示 3 条。
 - **背景音乐**：默认 `StarSky-TwoStepsFromHell.mp3`，可选 `public/bgm` 下的其它曲目或静音。
 - **成片查看**：每次渲染会把 mp4 / 预览图发布成 GitHub Release，后台直接内嵌播放并给出下载链接。
 - **运行记录**：展示最近 12 次运行的排队 / 运行中 / 成功 / 失败状态。
@@ -112,6 +113,16 @@ Worker 需要两个密钥：
 `main` 分支上 `admin/**` 的改动会通过 `.github/workflows/deploy-admin.yml` 自动部署；仓库 Secrets 需要配置 `CF_API_TOKEN`、`CF_ACCOUNT_ID`、`GH_PAT`、`ADMIN_TOKEN`。
 
 > 所有令牌都只通过 `wrangler secret` / GitHub Secrets 注入，不会写进仓库文件。
+
+### 配置数据
+
+| 文件 | 说明 |
+| --- | --- |
+| `config/marks.json` | 标识股票 `[{name, reason}]`，后台「保存到仓库」时写入 |
+| `config/events.json` | 盘中事件 `[{time, duration, text}]`，`time` 为盘面时间，`duration` 为播放秒数 |
+| `public/bgm/*.mp3` | 可选背景音乐，默认 `StarSky-TwoStepsFromHell.mp3` |
+
+手动运行工作流时也可以通过 `marks` / `events` 输入临时覆盖，不会改动仓库里的配置。
 
 ## 还原说明
 

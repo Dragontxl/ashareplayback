@@ -8,6 +8,7 @@ const state = {
   token: localStorage.getItem(TOKEN_KEY) || '',
   config: null,
   marks: [],
+  events: [],
   mode: 'full',
   runs: [],
   release: null,
@@ -126,6 +127,9 @@ async function login(token) {
 async function enterAdmin(config) {
   state.config = config;
   state.marks = Array.isArray(config.marks) ? config.marks.map((m) => ({name: m.name, reason: m.reason})) : [];
+  state.events = Array.isArray(config.events)
+    ? config.events.map((e) => ({time: e.time, duration: e.duration, text: e.text}))
+    : [];
 
   $('loginView').hidden = true;
   $('appView').hidden = false;
@@ -137,6 +141,7 @@ async function enterAdmin(config) {
 
   renderBgmOptions();
   renderMarks();
+  renderEvents();
   syncModeCards();
 
   await Promise.allSettled([refreshRuns(false), refreshReleases(false)]);
@@ -276,6 +281,118 @@ async function clearMarks() {
     state.marks = [];
     renderMarks();
     toast('已清空标识股票');
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ---------------- 盘中事件 ---------------- */
+
+function sortEvents() {
+  state.events.sort((a, b) => String(a.time).localeCompare(String(b.time)));
+}
+
+function renderEvents() {
+  const list = $('eventList');
+  list.innerHTML = '';
+
+  state.events.forEach((event, index) => {
+    const row = document.createElement('div');
+    row.className = 'event-row';
+
+    const time = document.createElement('input');
+    time.type = 'time';
+    time.step = '1';
+    time.value = event.time;
+    time.title = '盘面时间';
+    time.addEventListener('input', () => {
+      event.time = time.value;
+    });
+
+    const duration = document.createElement('input');
+    duration.type = 'number';
+    duration.min = '1';
+    duration.max = '60';
+    duration.value = String(event.duration);
+    duration.title = '显示时长（播放秒数）';
+    duration.addEventListener('input', () => {
+      event.duration = Math.min(60, Math.max(1, Math.round(Number(duration.value) || 8)));
+    });
+
+    const text = document.createElement('input');
+    text.type = 'text';
+    text.value = event.text;
+    text.maxLength = 40;
+    text.placeholder = '盘中事件';
+    text.addEventListener('input', () => {
+      event.text = text.value;
+    });
+
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'remove';
+    remove.title = '删除';
+    remove.textContent = '×';
+    remove.addEventListener('click', () => {
+      state.events.splice(index, 1);
+      renderEvents();
+    });
+
+    row.append(time, duration, text, remove);
+    list.appendChild(row);
+  });
+
+  $('eventCount').textContent = String(state.events.length);
+}
+
+function addEventFromInputs() {
+  const time = $('eventTimeInput').value;
+  const duration = Math.min(60, Math.max(1, Math.round(Number($('eventDurationInput').value) || 8)));
+  const text = $('eventTextInput').value.trim();
+  if (!time) return toast('请选择盘面时间', 'error');
+  if (!text) return toast('请填写盘中事件内容', 'error');
+  if (state.events.length >= 20) return toast('最多添加 20 条盘中事件', 'error');
+
+  const exists = state.events.some((e) => e.time === time && e.text === text);
+  if (exists) return toast('同一时间已有相同事件', 'error');
+
+  state.events.push({time, duration, text: text.slice(0, 40)});
+  sortEvents();
+  renderEvents();
+  $('eventTextInput').value = '';
+  $('eventTextInput').focus();
+}
+
+async function saveEvents() {
+  const events = state.events
+    .map((e) => ({time: e.time, duration: e.duration, text: String(e.text || '').trim()}))
+    .filter((e) => e.time && e.text);
+
+  const btn = $('saveEventsBtn');
+  btn.disabled = true;
+  try {
+    await api('/api/events', {method: 'PUT', body: {events}});
+    toast(events.length ? '盘中事件已保存到仓库' : '盘中事件已清空');
+    $('eventHint').textContent = '已保存';
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function clearEvents() {
+  if (state.events.length === 0) return;
+  if (!confirm('清空所有盘中事件？')) return;
+  const btn = $('clearEventsBtn');
+  btn.disabled = true;
+  try {
+    await api('/api/events', {method: 'DELETE'});
+    state.events = [];
+    renderEvents();
+    toast('已清空盘中事件');
   } catch (err) {
     toast(err.message, 'error');
   } finally {
@@ -450,6 +567,9 @@ async function dispatch() {
     marks: state.marks
       .map((m) => ({name: String(m.name || '').replace(/\s/g, ''), reason: String(m.reason || '').trim()}))
       .filter((m) => m.name && m.reason),
+    events: state.events
+      .map((e) => ({time: e.time, duration: e.duration, text: String(e.text || '').trim()}))
+      .filter((e) => e.time && e.text),
   };
 
   try {
@@ -535,6 +655,16 @@ $('markReasonInput').addEventListener('keydown', (e) => {
 
 $('saveMarksBtn').addEventListener('click', saveMarks);
 $('clearMarksBtn').addEventListener('click', clearMarks);
+
+$('addEventBtn').addEventListener('click', addEventFromInputs);
+$('eventTextInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    addEventFromInputs();
+  }
+});
+$('saveEventsBtn').addEventListener('click', saveEvents);
+$('clearEventsBtn').addEventListener('click', clearEvents);
 
 $('bgmSelect').addEventListener('change', updateBgmPreviewSource);
 $('previewBgmBtn').addEventListener('click', () => {

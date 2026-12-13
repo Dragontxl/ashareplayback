@@ -25,6 +25,7 @@ import {
   getReplayRange,
   layoutEvents,
   makeGeometry,
+  placeCustomEvents,
 } from './replay/model';
 
 const clamp = (value: number, min: number, max: number) =>
@@ -46,6 +47,11 @@ export const ReplayVideo: React.FC<ReplayProps> = (inputProps) => {
   const layout = useMemo(
     () => layoutEvents(effectiveEvents, range, geometry, baseTime),
     [baseTime, effectiveEvents, geometry, range],
+  );
+
+  const placedCustomEvents = useMemo(
+    () => placeCustomEvents(props.customEvents, range),
+    [props.customEvents, range],
   );
 
   const eventCount = useMemo(
@@ -126,6 +132,8 @@ export const ReplayVideo: React.FC<ReplayProps> = (inputProps) => {
           introFrames={introFrames}
           playFrames={playFrames}
           marks={markMap}
+          customEvents={placedCustomEvents}
+          fps={fps}
         />
         <ProgressBar
           range={range}

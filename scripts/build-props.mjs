@@ -106,6 +106,52 @@ async function loadMarks(value) {
   return normalizeMarks(JSON.parse(asJson));
 }
 
+const MAX_EVENTS = 20;
+const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
+
+function normalizeCustomEvents(input) {
+  const list = Array.isArray(input) ? input : Array.isArray(input?.events) ? input.events : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const match = TIME_RE.exec(String(item.time ?? '').trim());
+    if (!match) continue;
+    const time = `${match[1].padStart(2, '0')}:${match[2]}:${match[3] || '00'}`;
+    const duration = Math.round(clampNumber(item.duration, 1, 60, 8));
+    const text = String(item.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!text) continue;
+    const key = `${time}|${text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({time, duration, text});
+    if (out.length >= MAX_EVENTS) break;
+  }
+  return out.sort((a, b) => a.time.localeCompare(b.time));
+}
+
+async function loadCustomEvents(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return [];
+  const asJson =
+    raw.startsWith('[') || raw.startsWith('{')
+      ? raw
+      : await fs.readFile(path.resolve(process.cwd(), raw), 'utf8');
+  return normalizeCustomEvents(JSON.parse(asJson));
+}
+
+let eventsArg = pick('events', 'REPLAY_EVENTS', '');
+if (!eventsArg) {
+  const fallback = path.join(ROOT, 'config/events.json');
+  if (await fs.access(fallback).then(() => true, () => false)) eventsArg = fallback;
+}
+let customEvents = [];
+try {
+  customEvents = await loadCustomEvents(eventsArg);
+} catch (err) {
+  console.warn(`[props] 读取盘中事件失败：${err.message}，按空列表处理`);
+}
+
 let marksArg = pick('marks', 'REPLAY_MARKS', '');
 if (!marksArg) {
   const fallback = path.join(ROOT, 'config/marks.json');
@@ -141,6 +187,7 @@ const props = {
   excludeST,
   marks,
   bgm,
+  customEvents,
 };
 
 let date = '';
@@ -192,6 +239,7 @@ const meta = {
   videoName,
   bgm,
   marks,
+  customEvents,
   propsPath: path.relative(ROOT, outPath).replace(/\\/g, '/'),
   metaPath: path.relative(ROOT, metaPath).replace(/\\/g, '/'),
 };

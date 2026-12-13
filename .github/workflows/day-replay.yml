@@ -46,6 +46,10 @@ on:
         description: '标识股票 JSON，例如 [{"name":"西安饮食","reason":"三连板龙头"}]'
         required: false
         default: ''
+      events:
+        description: '盘中事件 JSON，例如 [{"time":"10:25:30","duration":8,"text":"券商异动"}]'
+        required: false
+        default: ''
 
   schedule:
     # 每个工作日 17:00（北京时间）后渲染当天回放；节假日会自动回退到最近归档。
@@ -68,6 +72,7 @@ env:
   REPLAY_EXCLUDE_ST: ${{ github.event.inputs.exclude_st || 'false' }}
   REPLAY_BGM: ${{ github.event.inputs.bgm || 'StarSky-TwoStepsFromHell.mp3' }}
   REPLAY_MARKS: ${{ github.event.inputs.marks || '' }}
+  REPLAY_EVENTS: ${{ github.event.inputs.events || '' }}
 
 jobs:
   render:
@@ -121,6 +126,13 @@ jobs:
             --inline "$REPLAY_MARKS" \
             --out out/marks.json
 
+      - name: Merge intraday events
+        run: |
+          node scripts/merge-events.mjs \
+            --file config/events.json \
+            --inline "$REPLAY_EVENTS" \
+            --out out/events.json
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -139,6 +151,7 @@ jobs:
               --resolution "$REPLAY_RESOLUTION" \
               --exclude-st "$REPLAY_EXCLUDE_ST" \
               --marks out/marks.json \
+              --events out/events.json \
               --bgm "$REPLAY_BGM" \
               --out "out/props-$mode.json"
 
@@ -179,6 +192,9 @@ jobs:
             echo "标识股票："
             node -e "const m=require('./out/marks.json'); if(!m.length) console.log('- 无'); for (const x of m) console.log('- ' + x.name + '：' + x.reason)"
             echo ""
+            echo "盘中事件："
+            node -e "const e=require('./out/events.json'); if(!e.length) console.log('- 无'); for (const x of e) console.log('- ' + x.time + '（' + x.duration + 's）：' + x.text)"
+            echo ""
             echo "运行记录：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           } > out/release-notes.md
 
@@ -194,6 +210,7 @@ jobs:
             out/*.mp4
             out/preview-*.png
             out/marks.json
+            out/events.json
             data/day.json
           retention-days: 14
           if-no-files-found: error

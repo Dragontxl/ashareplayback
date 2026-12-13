@@ -55,6 +55,30 @@ function normalizeMarks(input) {
   return out;
 }
 
+const MAX_EVENTS = 20;
+const EVENT_TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
+
+function normalizeEvents(input) {
+  const list = Array.isArray(input) ? input : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const match = EVENT_TIME_RE.exec(String(item.time ?? '').trim());
+    if (!match) continue;
+    const time = `${match[1].padStart(2, '0')}:${match[2]}:${match[3] || '00'}`;
+    const duration = Math.min(60, Math.max(1, Math.round(Number(item.duration) || 8)));
+    const text = String(item.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!text) continue;
+    const key = `${time}|${text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({time, duration, text});
+    if (out.length >= MAX_EVENTS) break;
+  }
+  return out.sort((a, b) => a.time.localeCompare(b.time));
+}
+
 /** 定长比较，避免通过响应时间猜测口令。 */
 function safeEqual(a, b) {
   const x = String(a);
@@ -112,32 +136,51 @@ const encodeBase64Utf8 = (value) => {
   return btoa(binary);
 };
 
-async function readMarksFile(env) {
+async function readRepoJson(env, filePath, normalize) {
   try {
-    const file = await gh(env, `${repoPath(env)}/contents/config/marks.json?ref=main`);
-    const text = decodeBase64Utf8(file.content);
-    const parsed = JSON.parse(text);
-    return {marks: normalizeMarks(Array.isArray(parsed) ? parsed : parsed?.marks), sha: file.sha};
+    const file = await gh(env, `${repoPath(env)}/contents/${filePath}?ref=main`);
+    const parsed = JSON.parse(decodeBase64Utf8(file.content));
+    return {items: normalize(Array.isArray(parsed) ? parsed : parsed?.items), sha: file.sha};
   } catch (err) {
-    if (err.status === 404) return {marks: [], sha: null};
+    if (err.status === 404) return {items: [], sha: null};
     throw err;
   }
 }
 
-async function writeMarksFile(env, marks) {
-  const {sha} = await readMarksFile(env);
+async function writeRepoJson(env, filePath, items, label) {
+  const {sha} = await readRepoJson(env, filePath, (value) => value);
   const body = {
-    message: `chore(admin): 更新标识股票 ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
-    content: encodeBase64Utf8(`${JSON.stringify(marks, null, 2)}\n`),
+    message: `chore(admin): 更新${label} ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+    content: encodeBase64Utf8(`${JSON.stringify(items, null, 2)}\n`),
     branch: 'main',
     ...(sha ? {sha} : {}),
   };
-  const res = await gh(env, `${repoPath(env)}/contents/config/marks.json`, {
+  const res = await gh(env, `${repoPath(env)}/contents/${filePath}`, {
     method: 'PUT',
     body: JSON.stringify(body),
   });
-  return {sha: res?.content?.sha || null, marks};
+  return {sha: res?.content?.sha || null, items};
 }
+
+const readMarksFile = async (env) => {
+  const {items, sha} = await readRepoJson(env, 'config/marks.json', normalizeMarks);
+  return {marks: items, sha};
+};
+
+const writeMarksFile = async (env, marks) => {
+  const {sha} = await writeRepoJson(env, 'config/marks.json', marks, '标识股票');
+  return {sha, marks};
+};
+
+const readEventsFile = async (env) => {
+  const {items, sha} = await readRepoJson(env, 'config/events.json', normalizeEvents);
+  return {events: items, sha};
+};
+
+const writeEventsFile = async (env, events) => {
+  const {sha} = await writeRepoJson(env, 'config/events.json', events, '盘中事件');
+  return {sha, events};
+};
 
 async function listStocks(env, date) {
   const url = `${env.ARCHIVE_BASE}/${date}.json`;
@@ -238,6 +281,7 @@ function validateDispatch(body, env) {
     excludeST: p.excludeST === true ? 'true' : 'false',
     bgm,
     marks: normalizeMarks(p.marks),
+    events: normalizeEvents(p.events),
   };
 }
 
@@ -251,6 +295,7 @@ async function api(request, env, url) {
 
   if (path === '/api/config' && method === 'GET') {
     const {marks} = await readMarksFile(env);
+    const {events} = await readEventsFile(env);
     return json({
       repo: `${env.GH_OWNER}/${env.GH_REPO}`,
       workflow: env.GH_WORKFLOW,
@@ -260,6 +305,7 @@ async function api(request, env, url) {
       limits: {maxMarks: MAX_MARKS, maxName: MAX_NAME, maxReason: MAX_REASON},
       defaults: {mode: 'full', duration: 180, fps: 30, resolution: '1080p', excludeST: false},
       marks,
+      events,
     });
   }
 
@@ -286,6 +332,20 @@ async function api(request, env, url) {
     return json(await writeMarksFile(env, []));
   }
 
+  if (path === '/api/events' && method === 'GET') {
+    return json(await readEventsFile(env));
+  }
+
+  if (path === '/api/events' && method === 'PUT') {
+    const body = await request.json().catch(() => null);
+    if (!body) throw new HttpError(400, '请求体不是合法 JSON');
+    return json(await writeEventsFile(env, normalizeEvents(body.events)));
+  }
+
+  if (path === '/api/events' && method === 'DELETE') {
+    return json(await writeEventsFile(env, []));
+  }
+
   if (path === '/api/dispatch' && method === 'POST') {
     const body = await request.json().catch(() => null);
     if (!body) throw new HttpError(400, '请求体不是合法 JSON');
@@ -303,6 +363,7 @@ async function api(request, env, url) {
           exclude_st: input.excludeST,
           bgm: input.bgm,
           marks: JSON.stringify(input.marks),
+          events: JSON.stringify(input.events),
         },
       }),
     });

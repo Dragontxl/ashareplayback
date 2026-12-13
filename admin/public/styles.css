@@ -463,6 +463,58 @@ button:disabled {
   background: #fdecc8;
 }
 
+.event-add {
+  display: grid;
+  grid-template-columns: 118px 82px 1fr auto;
+  gap: 8px;
+}
+
+.event-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.event-list:empty::before {
+  content: "还没有盘中事件。";
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 6px 2px;
+}
+
+.event-row {
+  display: grid;
+  grid-template-columns: 118px 82px 1fr 34px;
+  gap: 8px;
+  align-items: center;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 11px;
+  padding: 7px 10px;
+}
+
+.event-row input {
+  padding: 6px 9px;
+  font-size: 13px;
+  border-color: #fed7aa;
+  background: #fffcf7;
+}
+
+.event-row .remove {
+  padding: 4px;
+  width: 30px;
+  height: 30px;
+  border: none;
+  background: transparent;
+  color: #c2410c;
+  font-size: 16px;
+  border-radius: 8px;
+}
+
+.event-row .remove:hover {
+  background: #ffedd5;
+}
+
 .mark-actions {
   display: flex;
   align-items: center;
@@ -692,8 +744,13 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 
-  .mark-add {
+  .mark-add,
+  .event-add {
     grid-template-columns: 1fr;
+  }
+
+  .event-row {
+    grid-template-columns: 100px 70px 1fr 32px;
   }
 
   .mark-row {
