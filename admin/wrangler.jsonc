@@ -8,7 +8,7 @@
   },
   "routes": [
     {
-      "pattern": "ashare-admin.ldragon.xyz",
+      "pattern": "ashare-playback.ldragon.xyz",
       "custom_domain": true
     }
   ],

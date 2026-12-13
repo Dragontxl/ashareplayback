@@ -48,3 +48,25 @@ jobs:
           if [ -n "$ADMIN_TOKEN_VALUE" ]; then
             printf '%s' "$ADMIN_TOKEN_VALUE" | npx --yes wrangler@4 secret put ADMIN_TOKEN --config admin/wrangler.jsonc
           fi
+
+      - name: Remove old custom domain (ashare-admin.ldragon.xyz)
+        if: always()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const token = process.env.CLOUDFLARE_API_TOKEN;
+            const acct = process.env.CLOUDFLARE_ACCOUNT_ID;
+            const HOST = "ashare-admin.ldragon.xyz";
+            const base = "https://api.cloudflare.com/client/v4";
+            const h = { Authorization: "Bearer " + token };
+            (async () => {
+              const list = await (await fetch(`${base}/accounts/${acct}/workers/domains`, { headers: h })).json();
+              const hit = (list.result || []).find(d => d.hostname === HOST);
+              if (!hit) { console.log("旧域名不存在，无需删除"); return; }
+              const del = await (await fetch(`${base}/accounts/${acct}/workers/domains/${hit.id}`, { method: "DELETE", headers: h })).json();
+              console.log("旧域名删除", del.success ? "OK" : "FAIL", JSON.stringify(del.errors || []));
+            })().catch(e => { console.log("删除旧域名出错（忽略）:", e.message); });
+          '
