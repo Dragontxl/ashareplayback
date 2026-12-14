@@ -108,11 +108,24 @@ export const Chart: React.FC<Props> = ({
     const reasonGap = 7;
     const maxReasonChars = 24;
 
+    // 标识股票只在其全天首次出现的位置显示标识内容（原因），
+    // 同一只股票之后再次出现时不再重复显示标识，但股票名仍正常显示。
+    const firstPlotTime = new Map<string, number>();
+    for (const point of layout.points) {
+      if (!(point.name in marks)) continue;
+      const t = point.plotTime;
+      const prev = firstPlotTime.get(point.name);
+      if (prev == null || t < prev) firstPlotTime.set(point.name, t);
+    }
+
     const items = layout.points
       .map((point, index) => ({
         point,
         index,
-        reason: (marks[point.name] || '').slice(0, maxReasonChars),
+        reason:
+          firstPlotTime.get(point.name) === point.plotTime
+            ? (marks[point.name] || '').slice(0, maxReasonChars)
+            : '',
       }))
       .filter((item) => item.point.plotTime <= cutoff + 0.001)
       .sort((a, b) => a.point.plotTime - b.point.plotTime || a.index - b.index);
