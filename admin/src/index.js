@@ -231,19 +231,79 @@ async function listStocks(env, date) {
   const LUNCH_START = 41400;
   const LUNCH_END = 46800;
   const pad = (n) => String(n).padStart(2, '0');
-  for (const cat of Object.values(events)) {
-    const times = cat?.time || [];
-    const names = cat?.event || [];
+  const clockOf = (rawTime) => {
+    const internal = rawTime - baseTime;
+    if (internal > LUNCH_START && internal < LUNCH_END) return '';
+    const s = Math.max(0, internal);
+    return `${pad(Math.floor(s / 3600) % 24)}:${pad(Math.floor((s % 3600) / 60))}:${pad(
+      Math.floor(s % 60),
+    )}`;
+  };
+  // 复刻渲染端 full 模式的事件展开（buildFullTimelineEvents）：
+  // 1) 从 review.stocks 按 limit_timeline 分类出有切换记录的股票；
+  // 2) base 事件剔除有 timeline 的股票（其出现时间由 timeline 展开点替代）；
+  // 3) 加入 timeline 的每次切换点（封板/炸板/跌停/翘板）。
+  // 这样每只股票的时间列表 = full 模式下该股票全部出现时间（而非仅最终状态）。
+  const normalizeTimeline = (rawStock) => {
+    const items = rawStock?.limit_timeline?.items ?? rawStock?.limit_timeline?.Items;
+    return Array.isArray(items)
+      ? items
+          .map((it) => ({
+            timestamp: Number(it?.timestamp ?? it?.Timestamp),
+            status: Number(it?.status ?? it?.Status),
+          }))
+          .filter((it) => it.timestamp > 0 && it.status > 0)
+          .sort((a, b) => a.timestamp - b.timestamp)
+      : [];
+  };
+  const pool = [];
+  for (const rawStock of raw?.review?.stocks || []) {
+    if (!rawStock || typeof rawStock !== 'object') continue;
+    const first = Number(rawStock.first_limit_up);
+    const last = Number(rawStock.last_limit_up);
+    const lastBreak = Number(rawStock.last_break_limit_up);
+    const downDays = Number(rawStock.limit_down_days);
+    const timeline = normalizeTimeline(rawStock);
+    // classifyStocks 的分类条件（info_zt / info_zb / info_dt）取并集
+    if ((first > 0 && last > lastBreak) || (first > 0 && lastBreak > last) || downDays > 0) {
+      pool.push({...rawStock, limit_timeline: {items: timeline}});
+    }
+  }
+  const namesWithTimeline = new Set();
+  const timelineByStock = new Map();
+  for (const stock of pool) {
+    const items = stock.limit_timeline.items;
+    if (!items.length) continue;
+    const name = cleanName(stock.stock_chi_name || stock.name);
+    if (name) {
+      namesWithTimeline.add(name);
+      timelineByStock.set(name, items);
+    }
+  }
+  const FULL_CATS = new Set(['个股涨停', '炸板个股', '个股跌停', '翘板个股']);
+  const statusToCat = (status) => {
+    if (status === 2) return '炸板个股';
+    if (status === 3) return '个股跌停';
+    if (status === 4) return '翘板个股';
+    return '个股涨停';
+  };
+  for (const [catKey, cat] of Object.entries(events)) {
+    const times = Array.isArray(cat?.time) ? cat.time : [];
+    const names = Array.isArray(cat?.event) ? cat.event : [];
     for (let i = 0; i < times.length; i++) {
       const rawTime = Number(times[i]);
       if (!Number.isFinite(rawTime) || rawTime <= 0) continue;
       const name = String(names[i] || '').split(',')[0];
-      const internal = rawTime - baseTime;
-      if (internal > LUNCH_START && internal < LUNCH_END) continue;
-      const clock = `${pad(Math.floor(internal / 3600) % 24)}:${pad(
-        Math.floor((internal % 3600) / 60),
-      )}:${pad(Math.floor(internal % 60))}`;
-      add(name, '', clock);
+      if (FULL_CATS.has(catKey) && namesWithTimeline.has(name)) continue;
+      add(name, '', clockOf(rawTime));
+    }
+  }
+  for (const [name, items] of timelineByStock) {
+    for (const item of items) {
+      const t = Number(item.timestamp);
+      const st = Number(item.status);
+      if (!t || !st) continue;
+      add(name, '', clockOf(t));
     }
   }
   for (const item of byName.values()) item.times.sort();
