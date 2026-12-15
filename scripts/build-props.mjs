@@ -83,14 +83,21 @@ function normalizeMarks(input) {
   const list = Array.isArray(input) ? input : Array.isArray(input?.marks) ? input.marks : [];
   const seen = new Set();
   const out = [];
+  const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
     const name = String(item.name ?? '').replace(/\s/g, '').slice(0, MAX_MARK_NAME);
-    if (!name || seen.has(name)) continue;
+    if (!name) continue;
+    // 盘面时间 HH:MM:SS 是定位标识的锚点，必须保留（Chart.tsx 用 mark.time 找最近事件点）。
+    const match = TIME_RE.exec(String(item.time ?? '').trim());
+    if (!match) continue;
+    const time = `${match[1].padStart(2, '0')}:${match[2]}:${match[3] || '00'}`;
     const reason = String(item.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_MARK_REASON);
     if (!reason) continue;
-    seen.add(name);
-    out.push({name, reason});
+    const key = `${name}|${time}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({name, time, reason});
     if (out.length >= MAX_MARKS) break;
   }
   return out;
