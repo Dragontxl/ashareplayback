@@ -123,23 +123,10 @@ const buildFullTimelineEvents = (data: MonitorData) => {
   }
   if (byName.size === 0) return cloneEvents(base);
 
-  const names = new Set(byName.keys());
+  // 保留 base 事件（含每只股票的精确最终状态），同时加入 timeline 的每次切换点。
+  // timeline 的最终状态点是检测/取整时间（如 11:27:00），可能比精确最终时间滞后或取整（如 11:26:51），
+  // 因此跳过与 base 最终事件同类别且滞后 ≤ FINAL_STATE_TOLERANCE 的 timeline 点，改用精确的 base 时间。
   const result = cloneEvents(base);
-
-  for (const key of FULL_EVENT_CATS) {
-    const cat = result[key] || {time: [], event: [], clue: []};
-    const time: number[] = [];
-    const event: string[] = [];
-    const clue: string[] = [];
-    for (let i = 0; i < cat.time.length; i++) {
-      const name = String(cat.event[i] || '').split(',')[0];
-      if (names.has(name)) continue;
-      time.push(cat.time[i]);
-      event.push(cat.event[i] || '');
-      clue.push(cat.clue[i] || '');
-    }
-    result[key] = {time, event, clue};
-  }
 
   // 原事件的线索按股票名取一次，展开后的每个切换点复用同一线索
   const clueByName = new Map<string, string>();
@@ -159,8 +146,26 @@ const buildFullTimelineEvents = (data: MonitorData) => {
     return '个股涨停';
   };
 
+  // 每只股票的 base 最终状态（类别 + 精确时间）
+  const baseFinal = new Map<string, {cat: string; time: number}[]>();
+  for (const key of FULL_EVENT_CATS) {
+    const cat = base[key];
+    if (!cat) continue;
+    for (let i = 0; i < cat.time.length; i++) {
+      const n = String(cat.event[i] || '').split(',')[0];
+      if (!n || !byName.has(n)) continue;
+      const t = Number(cat.time[i]);
+      if (!(t > 0)) continue;
+      const arr = baseFinal.get(n) || [];
+      arr.push({cat: key, time: t});
+      baseFinal.set(n, arr);
+    }
+  }
+
+  const FINAL_STATE_TOLERANCE = 60;
   for (const [name, {items}] of byName) {
     const clue = clueByName.get(name) || '';
+    const finals = baseFinal.get(name) || [];
     const sorted = [...items].sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
     for (const item of sorted) {
       const t = Number(item.timestamp);
@@ -169,6 +174,11 @@ const buildFullTimelineEvents = (data: MonitorData) => {
       const key = statusToCat(st);
       const target = result[key];
       if (!target) continue;
+      // 该点与 base 最终状态同类别且滞后 0–60 秒 → 视为同一次最终事件，用精确 base 时间（跳过 timeline 点）
+      const isFinalDup = finals.some(
+        (f) => f.cat === key && t - f.time >= 0 && t - f.time <= FINAL_STATE_TOLERANCE,
+      );
+      if (isFinalDup) continue;
       target.time.push(t);
       target.event.push(name);
       target.clue.push(clue);

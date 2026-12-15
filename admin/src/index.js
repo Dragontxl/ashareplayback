@@ -241,9 +241,10 @@ async function listStocks(env, date) {
   };
   // 复刻渲染端 full 模式的事件展开（buildFullTimelineEvents）：
   // 1) 从 review.stocks 按 limit_timeline 分类出有切换记录的股票；
-  // 2) base 事件剔除有 timeline 的股票（其出现时间由 timeline 展开点替代）；
-  // 3) 加入 timeline 的每次切换点（封板/炸板/跌停/翘板）。
-  // 这样每只股票的时间列表 = full 模式下该股票全部出现时间（而非仅最终状态）。
+  // 2) 保留全部 base 事件（含每只股票的精确最终状态，如 11:26:51）；
+  // 3) 加入 timeline 的每次切换点，但跳过与 base 最终状态同类别且滞后 ≤60s 的点
+  //    （timeline 最终状态点是检测/取整时间，如 11:27:00，改用精确 base 时间）。
+  // 这样每只股票的时间列表 = full 模式下该股票全部出现时间（含精确最终状态）。
   const normalizeTimeline = (rawStock) => {
     const items = rawStock?.limit_timeline?.items ?? rawStock?.limit_timeline?.Items;
     return Array.isArray(items)
@@ -269,16 +270,12 @@ async function listStocks(env, date) {
       pool.push({...rawStock, limit_timeline: {items: timeline}});
     }
   }
-  const namesWithTimeline = new Set();
   const timelineByStock = new Map();
   for (const stock of pool) {
     const items = stock.limit_timeline.items;
     if (!items.length) continue;
     const name = cleanName(stock.stock_chi_name || stock.name);
-    if (name) {
-      namesWithTimeline.add(name);
-      timelineByStock.set(name, items);
-    }
+    if (name) timelineByStock.set(name, items);
   }
   const FULL_CATS = new Set(['个股涨停', '炸板个股', '个股跌停', '翘板个股']);
   const statusToCat = (status) => {
@@ -287,22 +284,45 @@ async function listStocks(env, date) {
     if (status === 4) return '翘板个股';
     return '个股涨停';
   };
+  // 每只股票的 base 最终状态（类别 + 精确时间），用于判定 timeline 近重复点
+  const baseFinal = new Map();
+  for (const [catKey, cat] of Object.entries(events)) {
+    if (!FULL_CATS.has(catKey)) continue;
+    const times = Array.isArray(cat?.time) ? cat.time : [];
+    const names = Array.isArray(cat?.event) ? cat.event : [];
+    for (let i = 0; i < times.length; i++) {
+      const name = String(names[i] || '').split(',')[0];
+      if (!name || !timelineByStock.has(name)) continue;
+      const t = Number(times[i]);
+      if (!(t > 0)) continue;
+      const arr = baseFinal.get(name) || [];
+      arr.push({cat: catKey, time: t});
+      baseFinal.set(name, arr);
+    }
+  }
+  // 1) 保留全部 base 事件（含精确最终状态）
   for (const [catKey, cat] of Object.entries(events)) {
     const times = Array.isArray(cat?.time) ? cat.time : [];
     const names = Array.isArray(cat?.event) ? cat.event : [];
     for (let i = 0; i < times.length; i++) {
       const rawTime = Number(times[i]);
       if (!Number.isFinite(rawTime) || rawTime <= 0) continue;
-      const name = String(names[i] || '').split(',')[0];
-      if (FULL_CATS.has(catKey) && namesWithTimeline.has(name)) continue;
-      add(name, '', clockOf(rawTime));
+      add(String(names[i] || '').split(',')[0], '', clockOf(rawTime));
     }
   }
+  // 2) timeline 切换点：跳过与 base 最终状态同类别且滞后 0–60 秒的点（改用精确 base 时间）
+  const TOLERANCE = 60;
   for (const [name, items] of timelineByStock) {
+    const finals = baseFinal.get(name) || [];
     for (const item of items) {
       const t = Number(item.timestamp);
       const st = Number(item.status);
       if (!t || !st) continue;
+      const cat = statusToCat(st);
+      const isFinalDup = finals.some(
+        (f) => f.cat === cat && t - f.time >= 0 && t - f.time <= TOLERANCE,
+      );
+      if (isFinalDup) continue;
       add(name, '', clockOf(t));
     }
   }
