@@ -214,9 +214,20 @@ async function listStocks(env, date) {
     add(stock?.stock_chi_name || stock?.name, stock?.symbol);
   }
   // 从事件时间轴反推每只股票的异动时刻（HH:MM:SS，已跳过午休）。
-  // 与渲染端 getEventBaseTime / layoutEvents 的换算保持一致。
+  // 与渲染端 getEventBaseTime / layoutEvents 的换算保持一致：
+  // 优先取 market.b；缺失时用首个事件时间反推当天零点。
   const events = raw?.monitor?.events || raw?.events || {};
-  const baseTime = Number(raw?.market?.b || 0);
+  let baseTime = Number(raw?.market?.b || 0);
+  if (!(baseTime > 0)) {
+    for (const cat of Object.values(events)) {
+      const t = cat?.time?.[0];
+      if (typeof t === 'number' && t > 0) {
+        const shifted = ((t + 8 * 3600) % 86400 + 86400) % 86400;
+        baseTime = t - shifted;
+        break;
+      }
+    }
+  }
   const LUNCH_START = 41400;
   const LUNCH_END = 46800;
   const pad = (n) => String(n).padStart(2, '0');
