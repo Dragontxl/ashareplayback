@@ -14,6 +14,7 @@ const state = {
   release: null,
   pollTimer: 0,
   stocksTimer: 0,
+  stockTimes: {},
 };
 
 /* ---------------- 基础工具 ---------------- */
@@ -207,13 +208,16 @@ function renderMarks() {
     name.placeholder = '股票名称';
     name.addEventListener('input', () => {
       mark.name = name.value;
+      updateTimeOptions(name.value.trim());
     });
 
     const time = document.createElement('input');
-    time.type = 'time';
-    time.step = '1';
-    time.value = mark.time || '09:30:00';
-    time.title = '盘面时间：标识显示在该时间点对应的股票名处';
+    time.type = 'text';
+    time.list = 'markTimeOptions';
+    time.maxLength = 8;
+    time.value = mark.time || '';
+    time.placeholder = 'HH:MM:SS';
+    time.title = '盘面时间：可从下拉选择该股票当天异动时间，也可手动输入';
     time.addEventListener('input', () => {
       mark.time = time.value;
     });
@@ -245,10 +249,12 @@ function renderMarks() {
 
 function addMarkFromInputs() {
   const name = $('markNameInput').value.replace(/\s/g, '');
-  const time = $('markTimeInput').value.trim();
+  let time = $('markTimeInput').value.trim();
   const reason = $('markReasonInput').value.replace(/\s+/g, ' ').trim();
   if (!name) return toast('请先填写股票名称', 'error');
-  if (!time) return toast('请填写盘面时间', 'error');
+  const timeMatch = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(time);
+  if (!timeMatch) return toast('时间格式应为 HH:MM:SS', 'error');
+  time = `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}:${timeMatch[3] || '00'}`;
   if (!reason) return toast('请填写标识内容', 'error');
   if (state.marks.length >= (state.config?.limits?.maxMarks || 30) && !state.marks.some((m) => m.name === name)) {
     return toast('最多标识 30 只股票', 'error');
@@ -259,6 +265,7 @@ function addMarkFromInputs() {
   else state.marks.push({name: name.slice(0, 20), time, reason: reason.slice(0, 24)});
 
   $('markNameInput').value = '';
+  $('markTimeInput').value = '';
   $('markReasonInput').value = '';
   renderMarks();
   $('markNameInput').focus();
@@ -430,16 +437,33 @@ async function loadStocks() {
     const data = await api(`/api/stocks?date=${encodeURIComponent(date)}`);
     const list = $('stockOptions');
     list.innerHTML = '';
+    state.stockTimes = {};
     for (const stock of data.stocks || []) {
       const option = document.createElement('option');
       option.value = stock.name;
       if (stock.symbol) option.label = stock.symbol;
       list.appendChild(option);
+      if (Array.isArray(stock.times) && stock.times.length) {
+        state.stockTimes[stock.name] = stock.times;
+      }
     }
     $('markHint').textContent = data.count ? `当日股票池 ${data.count} 只` : '';
   } catch (err) {
     $('markHint').textContent = err.message;
   }
+}
+
+/** 股票名变化时，刷新时间下拉为该股票当天的异动时间。 */
+function updateTimeOptions(name) {
+  const list = $('markTimeOptions');
+  list.innerHTML = '';
+  const times = state.stockTimes[name] || [];
+  for (const t of times) {
+    const option = document.createElement('option');
+    option.value = t;
+    list.appendChild(option);
+  }
+  $('markTimeInput').placeholder = times.length ? `HH:MM:SS（如 ${times[0]}）` : 'HH:MM:SS';
 }
 
 /* ---------------- 运行记录 ---------------- */
@@ -659,6 +683,9 @@ $('autoDateBtn').addEventListener('click', () => {
 });
 
 $('addMarkBtn').addEventListener('click', addMarkFromInputs);
+$('markNameInput').addEventListener('input', () => {
+  updateTimeOptions($('markNameInput').value.replace(/\s/g, ''));
+});
 $('markNameInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();

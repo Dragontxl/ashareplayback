@@ -199,23 +199,43 @@ async function listStocks(env, date) {
   if (!res.ok) throw new HttpError(404, `${date} 没有可用归档（HTTP ${res.status}）`);
   const raw = await res.json();
   const byName = new Map();
-  const add = (name, symbol) => {
+  const add = (name, symbol, clock) => {
     const key = cleanName(name);
     if (!key) return;
-    const item = byName.get(key) || {name: key, symbol: ''};
+    const item = byName.get(key) || {name: key, symbol: '', times: []};
     if (symbol && !item.symbol) item.symbol = String(symbol);
+    if (clock) {
+      const t = String(clock);
+      if (!item.times.includes(t)) item.times.push(t);
+    }
     byName.set(key, item);
   };
   for (const stock of raw?.review?.stocks || []) {
     add(stock?.stock_chi_name || stock?.name, stock?.symbol);
   }
+  // 从事件时间轴反推每只股票的异动时刻（HH:MM:SS，已跳过午休）。
+  // 与渲染端 getEventBaseTime / layoutEvents 的换算保持一致。
   const events = raw?.monitor?.events || raw?.events || {};
+  const baseTime = Number(raw?.market?.b || 0);
+  const LUNCH_START = 41400;
+  const LUNCH_END = 46800;
+  const pad = (n) => String(n).padStart(2, '0');
   for (const cat of Object.values(events)) {
-    for (const rawName of cat?.event || []) {
-      const name = String(rawName || '').split(',')[0];
-      add(name, '');
+    const times = cat?.time || [];
+    const names = cat?.event || [];
+    for (let i = 0; i < times.length; i++) {
+      const rawTime = Number(times[i]);
+      if (!Number.isFinite(rawTime) || rawTime <= 0) continue;
+      const name = String(names[i] || '').split(',')[0];
+      const internal = rawTime - baseTime;
+      if (internal > LUNCH_START && internal < LUNCH_END) continue;
+      const clock = `${pad(Math.floor(internal / 3600) % 24)}:${pad(
+        Math.floor((internal % 3600) / 60),
+      )}:${pad(Math.floor(internal % 60))}`;
+      add(name, '', clock);
     }
   }
+  for (const item of byName.values()) item.times.sort();
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 }
 
