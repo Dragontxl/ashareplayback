@@ -43,7 +43,7 @@ on:
         required: false
         default: 'StarSky-TwoStepsFromHell.mp3'
       marks:
-        description: '标识股票 JSON，例如 [{"name":"西安饮食","reason":"三连板龙头"}]'
+        description: '标识股票 JSON，例如 [{"name":"西安饮食","time":"09:31:00","reason":"三连板龙头"}]'
         required: false
         default: ''
       events:
@@ -236,7 +236,7 @@ jobs:
             echo "背景音乐：${BGM_LABEL}"
             echo ""
             echo "标识股票："
-            node -e "const m=require('./out/marks.json'); if(!m.length) console.log('- 无'); for (const x of m) console.log('- ' + x.name + '：' + x.reason)"
+            node -e "const m=require('./out/marks.json'); if(!m.length) console.log('- 无'); for (const x of m) console.log('- ' + x.name + '（' + x.time + '）：' + x.reason)"
             echo ""
             echo "盘中事件："
             node -e "const e=require('./out/events.json'); if(!e.length) console.log('- 无'); for (const x of e) console.log('- ' + x.time + '（' + x.duration + 's）：' + x.text)"

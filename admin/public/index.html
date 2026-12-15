@@ -97,13 +97,14 @@
                 <span class="counter"><b id="markCount">0</b> / 30</span>
               </div>
               <p class="hint">
-                标识原因会显示在股票名的同侧方向（名字在上方则原因在上方），并在视频中强制显示。
+                填写股票名称 + 盘面时间 + 标识内容。标识内容会显示在「该时间点」对应的股票名称上方或下方。
               </p>
 
               <div class="mark-add">
                 <input id="markNameInput" list="stockOptions" maxlength="20" placeholder="股票名称，如 西安饮食" />
                 <datalist id="stockOptions"></datalist>
-                <input id="markReasonInput" maxlength="24" placeholder="标识原因（≤24 字）" />
+                <input id="markTimeInput" type="time" step="1" value="09:30:00" title="盘面时间：标识显示在该时间点对应的股票名处" />
+                <input id="markReasonInput" maxlength="24" placeholder="标识内容（≤24 字）" />
                 <button type="button" id="addMarkBtn" class="ghost">添加</button>
               </div>
 

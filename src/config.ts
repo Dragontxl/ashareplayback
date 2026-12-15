@@ -3,9 +3,11 @@ import {BGM_TRACKS, DEFAULT_BGM, isKnownBgm} from './audio';
 
 export type EventMode = 'full' | 'final';
 
-/** 管理员在后台维护的标识股票：名称 + 标识原因。 */
+/** 管理员在后台维护的标识股票：名称 + 盘面时间 + 标识内容。 */
 export type StockMark = {
   name: string;
+  /** 盘面时间 HH:MM:SS（北京时间），标识显示在该时间点对应的股票名下/上方 */
+  time: string;
   reason: string;
 };
 
@@ -65,7 +67,9 @@ export const MAX_MARKS = 30;
 export const MAX_MARK_NAME = 20;
 export const MAX_MARK_REASON = 24;
 
-/** 归一化标识股票：去空白、去重、截断长度，保证 props 可序列化且确定。 */
+const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
+
+/** 归一化标识股票：名称 + 盘面时间 + 标识内容，去重、截断，保证 props 可序列化且确定。 */
 export const normalizeMarks = (input: unknown): StockMark[] => {
   if (!Array.isArray(input)) return [];
   const seen = new Set<string>();
@@ -74,11 +78,16 @@ export const normalizeMarks = (input: unknown): StockMark[] => {
     if (!item || typeof item !== 'object') continue;
     const raw = item as Record<string, unknown>;
     const name = String(raw.name ?? '').replace(/\s/g, '').slice(0, MAX_MARK_NAME);
-    if (!name || seen.has(name)) continue;
+    if (!name) continue;
+    const match = TIME_RE.exec(String(raw.time ?? '').trim());
+    if (!match) continue;
+    const time = `${match[1].padStart(2, '0')}:${match[2]}:${match[3] || '00'}`;
     const reason = String(raw.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_MARK_REASON);
     if (!reason) continue;
-    seen.add(name);
-    out.push({name, reason});
+    const key = `${name}|${time}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({name, time, reason});
     if (out.length >= MAX_MARKS) break;
   }
   return out;
@@ -87,8 +96,6 @@ export const normalizeMarks = (input: unknown): StockMark[] => {
 export const MAX_CUSTOM_EVENTS = 20;
 export const MAX_EVENT_TEXT = 40;
 export const MAX_EVENT_DURATION = 60;
-
-const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
 
 /** 归一化盘中事件：时间转 HH:MM:SS，时长 1–60 秒，文案去空白并截断。 */
 export const normalizeCustomEvents = (input: unknown): CustomEvent[] => {

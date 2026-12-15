@@ -46,10 +46,15 @@ function normalizeMarks(input) {
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
     const name = cleanName(item.name);
+    const match = EVENT_TIME_RE.exec(String(item.time ?? '').trim());
+    if (!match) continue;
+    const time = `${match[1].padStart(2, '0')}:${match[2]}:${match[3] || '00'}`;
     const reason = cleanReason(item.reason);
-    if (!name || !reason || seen.has(name)) continue;
-    seen.add(name);
-    out.push({name, reason});
+    if (!name || !reason) continue;
+    const key = `${name}|${time}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({name, time, reason});
     if (out.length >= MAX_MARKS) break;
   }
   return out;

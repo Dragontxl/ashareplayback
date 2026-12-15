@@ -63,11 +63,7 @@ export const ReplayVideo: React.FC<ReplayProps> = (inputProps) => {
     [effectiveEvents],
   );
 
-  const markMap = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const mark of props.marks) map[mark.name] = mark.reason;
-    return map;
-  }, [props.marks]);
+  const markMap = useMemo(() => props.marks, [props.marks]);
 
   const introFrames = Math.round(props.introSeconds * fps);
   const outroFrames = Math.round(props.outroSeconds * fps);

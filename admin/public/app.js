@@ -126,7 +126,9 @@ async function login(token) {
 
 async function enterAdmin(config) {
   state.config = config;
-  state.marks = Array.isArray(config.marks) ? config.marks.map((m) => ({name: m.name, reason: m.reason})) : [];
+  state.marks = Array.isArray(config.marks)
+    ? config.marks.map((m) => ({name: m.name, time: m.time, reason: m.reason}))
+    : [];
   state.events = Array.isArray(config.events)
     ? config.events.map((e) => ({time: e.time, duration: e.duration, text: e.text}))
     : [];
@@ -207,10 +209,19 @@ function renderMarks() {
       mark.name = name.value;
     });
 
+    const time = document.createElement('input');
+    time.type = 'time';
+    time.step = '1';
+    time.value = mark.time || '09:30:00';
+    time.title = '盘面时间：标识显示在该时间点对应的股票名处';
+    time.addEventListener('input', () => {
+      mark.time = time.value;
+    });
+
     const reason = document.createElement('input');
     reason.value = mark.reason;
     reason.maxLength = state.config?.limits?.maxReason || 24;
-    reason.placeholder = '标识原因（≤24 字）';
+    reason.placeholder = '标识内容（≤24 字）';
     reason.addEventListener('input', () => {
       mark.reason = reason.value;
     });
@@ -225,7 +236,7 @@ function renderMarks() {
       renderMarks();
     });
 
-    row.append(star, name, reason, remove);
+    row.append(star, name, time, reason, remove);
     list.appendChild(row);
   });
 
@@ -234,16 +245,18 @@ function renderMarks() {
 
 function addMarkFromInputs() {
   const name = $('markNameInput').value.replace(/\s/g, '');
+  const time = $('markTimeInput').value.trim();
   const reason = $('markReasonInput').value.replace(/\s+/g, ' ').trim();
   if (!name) return toast('请先填写股票名称', 'error');
-  if (!reason) return toast('请填写标识原因', 'error');
+  if (!time) return toast('请填写盘面时间', 'error');
+  if (!reason) return toast('请填写标识内容', 'error');
   if (state.marks.length >= (state.config?.limits?.maxMarks || 30) && !state.marks.some((m) => m.name === name)) {
     return toast('最多标识 30 只股票', 'error');
   }
 
-  const existing = state.marks.find((m) => m.name === name);
+  const existing = state.marks.find((m) => m.name === name && m.time === time);
   if (existing) existing.reason = reason.slice(0, 24);
-  else state.marks.push({name: name.slice(0, 20), reason: reason.slice(0, 24)});
+  else state.marks.push({name: name.slice(0, 20), time, reason: reason.slice(0, 24)});
 
   $('markNameInput').value = '';
   $('markReasonInput').value = '';
@@ -253,8 +266,12 @@ function addMarkFromInputs() {
 
 async function saveMarks() {
   const marks = state.marks
-    .map((m) => ({name: String(m.name || '').replace(/\s/g, ''), reason: String(m.reason || '').trim()}))
-    .filter((m) => m.name && m.reason);
+    .map((m) => ({
+      name: String(m.name || '').replace(/\s/g, ''),
+      time: String(m.time || '').trim(),
+      reason: String(m.reason || '').trim(),
+    }))
+    .filter((m) => m.name && m.time && m.reason);
 
   if (marks.length === 0) return toast('至少填写一条标识股票', 'error');
 
@@ -643,6 +660,12 @@ $('autoDateBtn').addEventListener('click', () => {
 
 $('addMarkBtn').addEventListener('click', addMarkFromInputs);
 $('markNameInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    $('markTimeInput').focus();
+  }
+});
+$('markTimeInput').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
     $('markReasonInput').focus();

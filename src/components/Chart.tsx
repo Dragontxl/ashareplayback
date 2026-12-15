@@ -1,11 +1,14 @@
 import React, {useMemo} from 'react';
 import type {EventMode} from '../config';
+import type {StockMark} from '../config';
 import {COLORS, FONT_STACK, MARK_COLOR, MONO_STACK, eventColor} from '../theme';
 import {CHART_BOX, PLOT_BOX} from '../replay/layout';
 import {
   LUNCH_GAP,
   LUNCH_START,
   calculateOptimalInterval,
+  clockSeconds,
+  fold,
   formatClock,
   getIndexAtCutoff,
   getMarketDots,
@@ -26,8 +29,8 @@ type Props = {
   frame: number;
   introFrames: number;
   playFrames: number;
-  /** 归一化股票名 -> 标识原因 */
-  marks: Record<string, string>;
+  /** 标识股票：名称 + 盘面时间 + 标识内容，显示在该时间点对应的股票名同侧 */
+  marks: StockMark[];
   /** 管理员添加的盘中事件（已映射到时间轴） */
   customEvents: PlacedCustomEvent[];
   fps: number;
@@ -59,7 +62,7 @@ export const Chart: React.FC<Props> = ({
   customEvents,
   fps,
 }) => {
-  const markCount = Object.keys(marks).length;
+  const markCount = marks.length;
   const indexPoint = getIndexAtCutoff(data, cutoff);
   const segments = getVisibleMarketSegments(data, cutoff, range, geometry);
   const dots = getMarketDots(data, cutoff, range, geometry);
@@ -108,24 +111,32 @@ export const Chart: React.FC<Props> = ({
     const reasonGap = 7;
     const maxReasonChars = 24;
 
-    // 标识股票只在其全天首次出现的位置显示标识内容（原因），
-    // 同一只股票之后再次出现时不再重复显示标识，但股票名仍正常显示。
-    const firstPlotTime = new Map<string, number>();
-    for (const point of layout.points) {
-      if (!(point.name in marks)) continue;
-      const t = point.plotTime;
-      const prev = firstPlotTime.get(point.name);
-      if (prev == null || t < prev) firstPlotTime.set(point.name, t);
+    // 标识股票按「名称 + 盘面时间」定位：取该股票在该时间点附近的事件点，
+    // 在股票名同侧显示标识内容；找不到对应点（超出容差）则不显示。
+    const MAX_TIME_DELTA = 180; // ±3 分钟
+    const reasonByPoint = new Map<number, string>();
+    for (const mark of marks) {
+      const target = fold(clockSeconds(mark.time));
+      let bestIndex = -1;
+      let bestDelta = Infinity;
+      layout.points.forEach((point, index) => {
+        if (point.name !== mark.name) return;
+        const d = Math.abs(point.plotTime - target);
+        if (d < bestDelta) {
+          bestDelta = d;
+          bestIndex = index;
+        }
+      });
+      if (bestIndex >= 0 && bestDelta <= MAX_TIME_DELTA) {
+        reasonByPoint.set(bestIndex, mark.reason);
+      }
     }
 
     const items = layout.points
       .map((point, index) => ({
         point,
         index,
-        reason:
-          firstPlotTime.get(point.name) === point.plotTime
-            ? (marks[point.name] || '').slice(0, maxReasonChars)
-            : '',
+        reason: (reasonByPoint.get(index) || '').slice(0, maxReasonChars),
       }))
       .filter((item) => item.point.plotTime <= cutoff + 0.001)
       .sort((a, b) => a.point.plotTime - b.point.plotTime || a.index - b.index);

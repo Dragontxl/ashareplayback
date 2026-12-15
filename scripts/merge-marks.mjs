@@ -4,12 +4,12 @@
  *
  * 用法：
  *   node scripts/merge-marks.mjs --file config/marks.json --out out/marks.json
- *   REPLAY_MARKS='[{"name":"西安饮食","reason":"三连板龙头"}]' \
+ *   REPLAY_MARKS='[{"name":"西安饮食","time":"09:31:00","reason":"三连板龙头"}]' \
  *     node scripts/merge-marks.mjs --file config/marks.json --out out/marks.json
  *
  * 规则：
- *   - 两个来源按股票名合并，临时提交的同名股票覆盖仓库里的原因；
- *   - 股票名去掉空白，原因合并空白，长度截断，最多 30 只；
+ *   - 两个来源按「股票名 + 盘面时间」合并，临时提交的同名同时刻覆盖仓库里的内容；
+ *   - 股票名去掉空白、时间校验为 HH:MM:SS、内容合并空白，长度截断，最多 30 只；
  *   - 输出始终是数组，供 build-props.mjs --marks 使用。
  */
 
@@ -44,6 +44,7 @@ const args = parseArgs(process.argv.slice(2));
 const MAX_MARKS = 30;
 const MAX_NAME = 20;
 const MAX_REASON = 24;
+const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
 
 const cleanName = (value) => String(value ?? '').replace(/\s/g, '').slice(0, MAX_NAME);
 const cleanReason = (value) =>
@@ -51,6 +52,11 @@ const cleanReason = (value) =>
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, MAX_REASON);
+const cleanTime = (value) => {
+  const match = TIME_RE.exec(String(value ?? '').trim());
+  if (!match) return '';
+  return `${match[1].padStart(2, '0')}:${match[2]}:${match[3] || '00'}`;
+};
 
 const readJson = async (file) => {
   try {
@@ -76,18 +82,21 @@ if (inlineRaw) {
 }
 
 const merged = new Map();
+const keyOf = (name, time) => `${name}|${time}`;
 for (const item of baseList) {
   const name = cleanName(item?.name);
+  const time = cleanTime(item?.time);
   const reason = cleanReason(item?.reason);
-  if (name && reason) merged.set(name, reason);
+  if (name && time && reason) merged.set(keyOf(name, time), {name, time, reason});
 }
 for (const item of inlineList) {
   const name = cleanName(item?.name);
+  const time = cleanTime(item?.time);
   const reason = cleanReason(item?.reason);
-  if (name && reason) merged.set(name, reason);
+  if (name && time && reason) merged.set(keyOf(name, time), {name, time, reason});
 }
 
-const marks = [...merged.entries()].slice(0, MAX_MARKS).map(([name, reason]) => ({name, reason}));
+const marks = [...merged.values()].slice(0, MAX_MARKS);
 
 if (marks.length > 0) {
   const data = await readJson(path.resolve(ROOT, String(args.data || 'data/day.json')));
