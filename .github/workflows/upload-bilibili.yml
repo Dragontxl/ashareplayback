@@ -108,7 +108,8 @@ jobs:
             --title '${{ inputs.title }}' \
             --tags '${{ inputs.tags }}' \
             --desc '${{ inputs.desc }}' \
-            --visibility '${{ inputs.visibility }}'
+            --visibility '${{ inputs.visibility }}' \
+            --no-index
 
       - name: Notify WeCom
         if: always()
