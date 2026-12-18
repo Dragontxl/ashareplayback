@@ -90,13 +90,15 @@ jobs:
           cd uploader
           go build -o w2v .
 
-      # 统一使用仓库内 assets/cover.png 作为封面：覆盖 w2v 的下跌封面 cover.png，
-      # 并删除上涨封面 cover2.png，使无论指数涨跌都固定使用这张封面。
+      # 统一使用仓库内 assets/cover.png 作为封面：同时覆盖 w2v 的下跌封面 cover.png
+      # 和上涨封面 cover2.png，使无论指数涨跌都固定使用这张封面。
+      # 注意：不能删除 cover2.png —— w2v 在上涨日（涨跌幅>=0）会选 cover2.png，
+      # 若缺失则封面路径为空，B站会拒收无封面视频。
       - name: Use custom cover
         run: |
           set -euo pipefail
           cp assets/cover.png uploader/cover.png
-          rm -f uploader/cover2.png
+          cp assets/cover.png uploader/cover2.png
           ls -l uploader/cover.png uploader/cover2.png 2>/dev/null || true
           echo "自定义封面已就位：$(du -h uploader/cover.png | cut -f1)"
 
