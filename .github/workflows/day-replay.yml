@@ -215,6 +215,29 @@ jobs:
         if: always()
         run: ls -lh out data || true
 
+      # B 站每天都是同名视频，而上传脚本按标题在个人空间匹配视频，
+      # 同名时只能取到上一天的视频，所以默认标题带上交易日做前缀。
+      # 例：2026-12-18今日盘面谁吃肉？谁吃面？
+      # 手动传入的自定义标题原样保留，不做前缀处理。
+      - name: Compose title with trade date
+        id: title
+        run: |
+          set -euo pipefail
+          META=$(ls out/props-*.meta.json 2>/dev/null | head -n 1 || true)
+          if [ -z "$META" ]; then
+            echo "TITLE=${REPLAY_TITLE}" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          DATE=$(node -p "require('./$META').date")
+          NEW_TITLE="${DATE}今日盘面谁吃肉？谁吃面？"
+          if [ -z "$REPLAY_TITLE" ] \
+            || [ "$REPLAY_TITLE" = "今日盘面，谁吃肉？谁吃面" ] \
+            || [ "$REPLAY_TITLE" = "今日盘面谁吃肉？谁吃面？" ]; then
+            echo "TITLE=${NEW_TITLE}" >> "$GITHUB_ENV"
+          else
+            echo "TITLE=${REPLAY_TITLE}" >> "$GITHUB_ENV"
+          fi
+
       - name: Publish release assets
         id: release
         env:
@@ -226,10 +249,10 @@ jobs:
           MODE_LABEL=$(node -e "const m=process.argv[1];console.log(m==='both'?'完整切换 + 仅最终状态':m==='full'?'完整切换':'仅最终状态')" "$REPLAY_MODE")
           BGM_LABEL=$(basename "$REPLAY_BGM" .mp3)
           TAG="replay-${DATE}-${GITHUB_RUN_ID}"
-          TITLE="${REPLAY_TITLE}"
+          TITLE="${TITLE:-${REPLAY_TITLE}}"
 
           {
-            echo "标题：${REPLAY_TITLE}"
+            echo "标题：${TITLE}"
             echo "交易日：${DATE}"
             echo "模式：${MODE_LABEL}"
             echo "时长：${REPLAY_DURATION}s @ ${REPLAY_FPS}fps · ${REPLAY_RESOLUTION}"
@@ -305,7 +328,7 @@ jobs:
           VIDEO=$(ls out/*.mp4 | grep -- '-full-' | head -n 1 || true)
           [ -n "$VIDEO" ] || VIDEO=$(ls out/*.mp4 | head -n 1)
           echo "video_key=replay/$DATE/$REPLAY_MODE/$REPLAY_RESOLUTION/$(basename "$VIDEO")" >> "$GITHUB_OUTPUT"
-          echo "bili_title=$REPLAY_TITLE" >> "$GITHUB_OUTPUT"
+          echo "bili_title=${TITLE:-$REPLAY_TITLE}" >> "$GITHUB_OUTPUT"
           echo "bili_tags=复盘,盯盘,A股,盘面,吃肉,吃面" >> "$GITHUB_OUTPUT"
           echo "bili_desc=盘面发生了什么异动，哪家吃肉？谁家吃面？" >> "$GITHUB_OUTPUT"
 
@@ -336,12 +359,12 @@ jobs:
           {
             if [ "${JOB_STATUS:-success}" = "success" ]; then
               printf '%s\n' '✅ <font color="info">A股全天盯盘回放完成</font>'
-              printf '%s\n' "> 标题：${REPLAY_TITLE}"
+              printf '%s\n' "> 标题：${TITLE:-$REPLAY_TITLE}"
               printf '%s\n' "> 交易日：${DATE} · ${REPLAY_MODE} · ${REPLAY_DURATION}s@${REPLAY_FPS}fps · ${REPLAY_RESOLUTION}"
               printf '%s\n' "> [查看运行日志](${RUN_URL})"
             else
               printf '%s\n' '❌ <font color="warning">A股全天盯盘回放失败</font>'
-              printf '%s\n' "> 标题：${REPLAY_TITLE}"
+              printf '%s\n' "> 标题：${TITLE:-$REPLAY_TITLE}"
               printf '%s\n' "> 交易日：${DATE} · ${REPLAY_MODE} · ${REPLAY_RESOLUTION}"
               printf '%s\n' "> [查看运行日志](${RUN_URL})"
             fi
