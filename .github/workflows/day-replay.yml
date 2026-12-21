@@ -135,7 +135,27 @@ jobs:
 
       - name: Install Chinese fonts and Chromium libraries
         run: |
-          sudo apt-get update
+          # apt-get update 会因某个上游仓库（如 packages.microsoft.com）临时返回
+          # 4xx/5xx 而整体以非零退出码结束。这里重试并容忍单个仓库失败，
+          # 避免整个 job 被一个仓库的偶发网络错误拖垮。
+          set -e
+          apt_update() {
+            for i in 1 2 3; do
+              if sudo apt-get update 2>/tmp/apt-update.err; then
+                return 0
+              fi
+              if grep -qE 'E: (Failed to fetch|The repository .* is no longer signed)' /tmp/apt-update.err; then
+                echo "==> apt-get update 有个别仓库失败，重试后继续（尝试 $i/3）"
+                sleep 5
+                continue
+              fi
+              echo "==> apt-get update 失败（尝试 $i/3）："
+              cat /tmp/apt-update.err
+              sleep 5
+            done
+            return 1
+          }
+          apt_update
           sudo apt-get install -y \
             fonts-noto-cjk \
             libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
