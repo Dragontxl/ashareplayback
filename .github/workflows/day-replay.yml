@@ -50,6 +50,10 @@ on:
         description: '盘中事件 JSON，例如 [{"time":"10:25:30","duration":8,"text":"券商异动"}]'
         required: false
         default: ''
+      auto_add:
+        description: '自动添加：由大模型根据盘面数据生成标识股票与盘中事件（true / false，默认 true）'
+        required: false
+        default: 'true'
       upload_bili:
         description: '成片后上传到B站（true / false）'
         required: false
@@ -79,6 +83,7 @@ env:
   REPLAY_BGM: ${{ github.event.inputs.bgm || 'StarSky-TwoStepsFromHell.mp3' }}
   REPLAY_MARKS: ${{ github.event.inputs.marks || '' }}
   REPLAY_EVENTS: ${{ github.event.inputs.events || '' }}
+  REPLAY_AUTO_ADD: ${{ github.event.inputs.auto_add || 'true' }}
   REPLAY_UPLOAD_BILI: ${{ github.event.inputs.upload_bili || 'true' }}
   REPLAY_TITLE: ${{ github.event.inputs.title || '今日盘面，谁吃肉？谁吃面' }}
 
@@ -183,7 +188,18 @@ jobs:
             node scripts/fetch-data.mjs --date auto --out data/day.json
           fi
 
+      # 自动添加：勾选后不读取 config 里的手动标识/事件，而是由大模型根据 data/day.json 生成。
+      # 密钥走 GitHub secret LLM_API_KEY；base_url / model 可用 LLM_BASE_URL / LLM_MODEL（vars 或 secret）覆盖。
+      - name: Auto-generate marks & events
+        if: env.REPLAY_AUTO_ADD == 'true'
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ vars.LLM_BASE_URL || secrets.LLM_BASE_URL || '' }}
+          LLM_MODEL: ${{ vars.LLM_MODEL || secrets.LLM_MODEL || '' }}
+        run: node scripts/auto-add.mjs
+
       - name: Merge marked stocks
+        if: env.REPLAY_AUTO_ADD != 'true'
         run: |
           node scripts/merge-marks.mjs \
             --file config/marks.json \
@@ -191,6 +207,7 @@ jobs:
             --out out/marks.json
 
       - name: Merge intraday events
+        if: env.REPLAY_AUTO_ADD != 'true'
         run: |
           node scripts/merge-events.mjs \
             --file config/events.json \

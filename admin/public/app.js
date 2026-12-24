@@ -146,6 +146,8 @@ async function enterAdmin(config) {
   renderMarks();
   renderEvents();
   syncModeCards();
+  $('autoAdd').checked = config?.defaults?.autoAdd !== false;
+  syncAutoAdd();
 
   await Promise.allSettled([refreshRuns(false), refreshReleases(false)]);
   scheduleStockLoad();
@@ -187,6 +189,19 @@ function updateBgmPreviewSource() {
     return;
   }
   audio.src = `https://raw.githubusercontent.com/${repo}/main/public/bgm/${encodeURIComponent(file)}`;
+}
+
+/* ---------------- 自动添加 ---------------- */
+
+function syncAutoAdd() {
+  const auto = $('autoAdd').checked;
+  const manual = $('manualAdd');
+  manual.classList.toggle('dimmed', auto);
+  manual.style.opacity = auto ? '0.5' : '';
+  manual.style.pointerEvents = auto ? 'none' : '';
+  $('autoAddHint').textContent = auto
+    ? '已启用自动添加：下方手动内容不会使用，标识股票与盘中事件由大模型按当日盘面数据生成。'
+    : '勾选后由大模型根据当日盘面数据自动生成标识股票与盘中事件并显示在视频中；不勾选则使用下方手动填写的内容。';
 }
 
 /* ---------------- 标识股票 ---------------- */
@@ -597,6 +612,8 @@ async function dispatch() {
   btn.disabled = true;
   $('dispatchHint').textContent = '正在提交…';
 
+  const autoAdd = $('autoAdd').checked;
+
   const payload = {
     date: $('dateInput').value || '',
     mode: currentMode(),
@@ -606,19 +623,25 @@ async function dispatch() {
     excludeST: $('excludeST').checked,
     bgm: $('bgmSelect').value || 'none',
     uploadBili: $('uploadBili').checked,
+    autoAdd,
     title: $('titleInput').value.trim() || '今日盘面，谁吃肉？谁吃面',
-    marks: state.marks
-      .map((m) => ({name: String(m.name || '').replace(/\s/g, ''), reason: String(m.reason || '').trim()}))
-      .filter((m) => m.name && m.reason),
-    events: state.events
-      .map((e) => ({time: e.time, duration: e.duration, text: String(e.text || '').trim()}))
-      .filter((e) => e.time && e.text),
+    marks: autoAdd
+      ? []
+      : state.marks
+          .map((m) => ({name: String(m.name || '').replace(/\s/g, ''), reason: String(m.reason || '').trim()}))
+          .filter((m) => m.name && m.reason),
+    events: autoAdd
+      ? []
+      : state.events
+          .map((e) => ({time: e.time, duration: e.duration, text: String(e.text || '').trim()}))
+          .filter((e) => e.time && e.text),
   };
 
   try {
     await api('/api/dispatch', {method: 'POST', body: payload});
     const modeText = payload.mode === 'both' ? '完整切换 + 仅最终状态' : payload.mode === 'full' ? '完整切换' : '仅最终状态';
-    toast(`已提交：${modeText} · ${payload.bgm === 'none' ? '无音乐' : payload.bgm.replace(/\.mp3$/i, '')}`);
+    const addText = payload.autoAdd ? '自动添加' : '手动添加';
+    toast(`已提交：${modeText} · ${payload.bgm === 'none' ? '无音乐' : payload.bgm.replace(/\.mp3$/i, '')} · ${addText}`);
     $('dispatchHint').textContent = '已进入队列，约 1 分钟可在右侧看到运行状态。';
     startPolling();
   } catch (err) {
@@ -719,6 +742,7 @@ $('saveEventsBtn').addEventListener('click', saveEvents);
 $('clearEventsBtn').addEventListener('click', clearEvents);
 
 $('bgmSelect').addEventListener('change', updateBgmPreviewSource);
+$('autoAdd').addEventListener('change', syncAutoAdd);
 $('previewBgmBtn').addEventListener('click', () => {
   const audio = $('bgmAudio');
   if (!audio.src) return toast('该选项没有音频', 'error');

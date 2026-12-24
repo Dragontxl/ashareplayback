@@ -17,7 +17,7 @@ const h = {Authorization: 'Bearer ' + key, 'Content-Type': 'application/json'};
         Authorization: 'Bearer ' + process.env.GH_PAT,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ref: 'main'}),
+      body: JSON.stringify({ref: 'main', inputs: {auto_add: 'true'}}),
     },
     schedule: {
       timezone: 'Asia/Shanghai',

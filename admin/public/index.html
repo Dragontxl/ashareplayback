@@ -92,6 +92,17 @@
             </div>
 
             <div class="field">
+              <label class="checkline">
+                <input type="checkbox" id="autoAdd" checked />
+                自动添加标识股票与盘中事件
+              </label>
+              <p class="hint" id="autoAddHint">
+                勾选后由大模型根据当日盘面数据自动生成标识股票与盘中事件并显示在视频中；不勾选则使用下方手动填写的内容。
+              </p>
+            </div>
+
+            <div id="manualAdd">
+            <div class="field">
               <div class="field-head">
                 <span class="label">标识股票</span>
                 <span class="counter"><b id="markCount">0</b> / 30</span>
@@ -141,6 +152,7 @@
                 <button type="button" id="clearEventsBtn" class="ghost danger">清空</button>
                 <span id="eventHint" class="hint">显示时长单位为秒（视频播放时长）</span>
               </div>
+            </div>
             </div>
 
             <details class="advanced">
