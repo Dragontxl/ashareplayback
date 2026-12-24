@@ -43,6 +43,33 @@ const TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
 const LUNCH_START = 41400; // 11:30
 const LUNCH_END = 46800; // 13:00
 
+/** 全/半角与空白归一，用于把 LLM 给出的股票名匹配回当日数据里的精确名称。 */
+const canonicalName = (value) =>
+  String(value ?? '')
+    .normalize('NFKC')
+    .replace(/\s/g, '')
+    .toLowerCase();
+
+/** 当日数据里全部股票名（涨停/炸板/跌停池 + 各类事件），按归一形式建索引。 */
+function exactNamesFromData(d) {
+  const map = new Map();
+  const add = (name) => {
+    if (!name || map.has(canonicalName(name))) return;
+    map.set(canonicalName(name), name);
+  };
+  for (const pool of ['info_zt', 'info_dt', 'info_zb']) {
+    for (const stock of d?.stockInfo?.[pool] || []) {
+      add(cleanName(stock?.stock_chi_name));
+    }
+  }
+  for (const cat of Object.values(d?.events || {})) {
+    for (const raw of cat?.event || []) {
+      add(cleanName(String(raw || '').split(',')[0]));
+    }
+  }
+  return map;
+}
+
 // ---------------------------------------------------------------------------
 // 基础工具
 // ---------------------------------------------------------------------------
@@ -172,7 +199,7 @@ const SYSTEM_PROMPT = `你是A股盘面复盘助手。根据给定某交易日�
 输出规则：
 1. marks（标识股票，最多 30 只）：
    - 每项 {name, time, reason}；
-   - name 必须来自当日涨停/炸板/跌停池；
+   - name 必须来自当日涨停/炸板/跌停池，并与输入中的股票名完全一致（保留原样，不要改动全角/半角字符）；
    - time 用该股当日封板/炸板时刻（HH:MM:SS，北京时间），不要用午休时段；
    - reason 简短（≤24 字），如「3连板龙头」「AI高标一字板」「炸板回封」；
    - 优先挑高标、题材龙头、有明确逻辑的股，避免重复标注同一只股。
@@ -324,18 +351,17 @@ if (!API_KEY) {
   }
 }
 
-const marks = normalizeMarks(toList(raw?.marks));
+const knownNames = exactNamesFromData(data);
+// 渲染端按精确股票名匹配，先把 LLM 给出的全角/半角差异（如「粤宏远Ａ」vs「粤宏远A」）纠正回当日数据里的名称
+const marks = normalizeMarks(toList(raw?.marks)).map((mark) => {
+  const exact = knownNames.get(canonicalName(mark.name));
+  return exact ? {...mark, name: exact.slice(0, MAX_NAME)} : mark;
+});
 const events = normalizeEvents(Array.isArray(raw?.events) ? raw.events : []);
 
 // 提示：不在当日数据里的股票不会出现在画面中（与 merge-marks 一致）
 if (marks.length > 0) {
-  const known = new Set();
-  for (const pool of ['info_zt', 'info_dt', 'info_zb']) {
-    for (const stock of data?.stockInfo?.[pool] || []) {
-      const name = cleanName(stock?.stock_chi_name);
-      if (name) known.add(name);
-    }
-  }
+  const known = new Set(knownNames.values());
   const missing = marks.map((m) => m.name).filter((name) => !known.has(name));
   if (missing.length > 0) {
     console.warn(`[auto-add] 不在当日数据里（不会出现在画面中）：${missing.join('、')}`);
